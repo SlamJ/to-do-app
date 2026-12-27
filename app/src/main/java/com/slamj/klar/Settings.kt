@@ -1,14 +1,11 @@
 package com.slamj.klar
 
-import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -19,8 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -64,20 +59,15 @@ fun SettingsScreen(app: KlarApp, back: () -> Unit) {
         if (bad) Note("This file isn't a backup of this app. Nothing was changed.", true)
 
         Heading("Updates")
-        val m = app.updates; val u = m.now; val context = LocalContext.current; var ask by remember { mutableStateOf(false) }
-        Note("You have version ${BuildConfig.VERSION_NAME}. " + when (u.step) {
-            UpdateStep.OFF -> "The app can look for new ones on GitHub, and asks before it installs one."
-            UpdateStep.IDLE -> if (u.checked && u.problem == null) "That is the newest." else "The app looks for new ones, and asks before it installs one."
-            UpdateStep.CHECKING -> "Looking for a new one…"; else -> "Version ${u.found?.name} is out. Your tasks stay."
-        })
-        u.problem?.let { Note(it, true) }
-        if (ask) UpdateKey(m) { ask = false }
-        else FlowRow(horizontalArrangement = gap) {
-            if (u.step == UpdateStep.OFF || u.keyRefused) Button({ ask = true }) { Text(if (u.keyRefused) "Use a new key" else "Turn on") }
-            else if (u.found != null) UpdateButton(m)
-            else FilledTonalButton({ m.check() }, enabled = u.step == UpdateStep.IDLE) { Text("Check now") }
-            TextButton({ openReleases(context) }) { Text("Open the releases") }
-            if (u.step != UpdateStep.OFF) TextButton({ m.turnOff() }) { Text("Turn off and forget the key") }
+        val m = app.updates; val u = m.now
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 16.dp)) { Text("Look for updates", style = type.titleMedium); Note("When you open the app. It asks before it downloads anything.") }
+            Switch(m.auto, { m.automatic(it) }, Modifier.semantics { contentDescription = "Look for updates" })
+        }
+        Note("You have version ${BuildConfig.VERSION_NAME}." + if (u.found != null) " Version ${u.found.name} is out." else if (u.checked) " That is the newest." else "")
+        if (u.found != null) UpdateButton(m) else {
+            u.problem?.let { Note(it, true) }
+            FilledTonalButton({ m.check() }, enabled = u.step == UpdateStep.IDLE) { Text(if (u.step == UpdateStep.CHECKING) "Checking…" else "Check now") }
         }
 
         if (d.recipes.isNotEmpty()) {
@@ -93,33 +83,24 @@ fun SettingsScreen(app: KlarApp, back: () -> Unit) {
 
 /** Shows what is new and asks, before anything is downloaded. */
 @Composable
-fun UpdateButton(m: Updates) {
-    val u = m.now; var ask by remember { mutableStateOf<Release?>(null) }
-    Button({ ask = u.found }, enabled = u.step == UpdateStep.FOUND) { Text(when (u.step) { UpdateStep.DOWNLOADING -> "Downloading…"; UpdateStep.INSTALLING -> "Installing…"; else -> "Update" }) }
-    ask?.let { r ->
-        AlertDialog({ ask = null }, title = { Text("Update to ${r.name}?") }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                Text(r.notes.ifEmpty { "This version has no description." })
-                Note("%.1f MB from GitHub. Android asks once more before it installs. The app closes, and your tasks stay.".format(java.util.Locale.ENGLISH, r.size / 1e6))
-            }
-        }, confirmButton = { TextButton({ ask = null; m.install(r) }) { Text("Download and install") } }, dismissButton = { TextButton({ ask = null }) { Text("Not now") } })
+private fun UpdateDialog(r: Release, close: () -> Unit, install: () -> Unit) = AlertDialog(close, title = { Text("Update to ${r.name}?") }, text = {
+    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+        Text(r.notes.ifEmpty { "This version has no description." })
+        Note("%.1f MB from GitHub. Android asks once more before it installs. The app closes, and your tasks stay.".format(java.util.Locale.ENGLISH, r.size / 1e6))
     }
+}, confirmButton = { Button({ close(); install() }) { Text("Update") } }, dismissButton = { TextButton(close) { Text("Later") } })
+
+/** Once each time the app starts. After Later, the button on Today stays. */
+@Composable
+fun UpdatePopup(m: Updates) {
+    val r = m.now.found ?: return
+    if (m.now.step == UpdateStep.FOUND && !m.asked) UpdateDialog(r, { m.asked = true }) { m.install(r) }
 }
 
 @Composable
-private fun UpdateKey(m: Updates, close: () -> Unit) {
-    val context = LocalContext.current; var key by remember { mutableStateOf("") }; var wrong by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
-    Note("The releases are private, so the app needs its own key. It can only read this one repository, and stays encrypted on this phone.\n\n1. Tap Make a key and sign in to GitHub. Most of the form is filled in.\n2. Under Repository access, choose Only select repositories, then to-do-app.\n3. Check that Contents is on Read-only, and generate the key.\n4. Copy it and paste it here.")
-    FilledTonalButton({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/personal-access-tokens/new?name=Klar%20updates&contents=read&expires_in=366"))) } }) { Text("Make a key") }
-    OutlinedTextField(key, { key = it; wrong = null }, Modifier.fillMaxWidth(), label = { Text("GitHub key") }, singleLine = true, isError = wrong != null, supportingText = wrong?.let { { Text(it) } }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ busy = true; m.turnOn(key) { busy = false; wrong = it; if (it == null) close() } }, enabled = key.isNotBlank() && !busy) { Text(if (busy) "Checking…" else "Save key") }
-        TextButton(close) { Text("Cancel") }
-    }
-}
-
-/** In the GitHub app, which is signed in and can see the private repository. Without it, in the browser. */
-private fun openReleases(context: Context) {
-    val page = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/SlamJ/to-do-app/releases"))
-    try { context.startActivity(Intent(page).setPackage("com.github.android")) } catch (e: ActivityNotFoundException) { runCatching { context.startActivity(page) } }
+fun UpdateButton(m: Updates) {
+    val u = m.now; var ask by remember { mutableStateOf<Release?>(null) }
+    u.problem?.let { Note(it, true) }
+    Button({ ask = u.found }, enabled = u.step == UpdateStep.FOUND) { Text(when (u.step) { UpdateStep.DOWNLOADING -> "Downloading…"; UpdateStep.INSTALLING -> "Installing…"; else -> "Update" }) }
+    ask?.let { r -> UpdateDialog(r, { ask = null }) { m.asked = true; m.install(r) } }
 }

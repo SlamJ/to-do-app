@@ -18,7 +18,7 @@ The rules are in `Model.kt`.
 
 Download `klar.apk` from the newest release on GitHub and open it. It needs Android 13 or newer.
 
-The app can tell you about new versions: Settings, Updates, Turn on. The repository is private, so this needs a fine-grained GitHub key that can only read the Contents of this repository. Nothing is downloaded before you agree, and Android asks once more before it installs.
+When there is a new version, the app says so and shows what is new. Nothing is downloaded before you tap Update, and Android asks once more before it installs. You can turn this off under Settings.
 
 ## Build
 

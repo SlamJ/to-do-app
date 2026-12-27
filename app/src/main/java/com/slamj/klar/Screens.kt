@@ -109,6 +109,8 @@ fun App(app: KlarApp, today: Long, minute: Int, ask: Ask?, asked: () -> Unit) {
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (page == "") 80.dp else 8.dp))
     }
+    // Never in the middle of a task.
+    if (page == "" && !adding) UpdatePopup(app.updates)
     if (adding) AddSheet(tab == 0, { adding = false }) { text, day -> store.change { add(text, day) }; adding = false }
 }
 
