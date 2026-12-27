@@ -48,12 +48,12 @@ class KlarApp : Application() {
         super.onCreate()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         store = Store(this); backup = Backup(this, scope); updates = Updates(this, scope)
-        Reminder.set(this, store.data)
+        Agenda.refresh(this, store.data); Reminder.set(this, store.data)
     }
 }
 
 /** What a notification or shortcut asked for. */
-sealed interface Ask { data object Add : Ask; data class Focus(val task: Long) : Ask }
+sealed interface Ask { data class Add(val text: String, val back: Boolean) : Ask; data object Evening : Ask; data class Focus(val task: Long) : Ask }
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as KlarApp
@@ -61,12 +61,18 @@ class MainActivity : ComponentActivity() {
     /** Read again whenever you come back, so a new day shows at once. */
     private var clock by mutableStateOf(today() to minute())
 
+    /** Goes up each time you come back, to read the calendar again. */
+    private var visits by mutableIntStateOf(0)
+
     private fun bars() { enableEdgeToEdge(); window.isNavigationBarContrastEnforced = false }
     override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); bars() }
-    private fun look(i: Intent) { when (i.action) { ADD -> ask = Ask.Add; FOCUS -> ask = Ask.Focus(i.getLongExtra("task", 0)) } }
+    private fun look(i: Intent) { when (i.action) { ADD -> ask = Ask.Add("", i.getBooleanExtra("back", false)); EVENING -> ask = Ask.Evening
+        // Something shared is one task, however many lines it has.
+        Intent.ACTION_SEND -> ask = Ask.Add(listOfNotNull(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getStringExtra(Intent.EXTRA_TEXT)).distinct().joinToString(" ").replace(Regex("\\s+"), " ").trim().take(500), true)
+        FOCUS -> ask = Ask.Focus(i.getLongExtra("task", 0)) } }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); look(intent) }
     private fun tick() { val now = today() to minute(); if (now.first != clock.first) app.store.change { tidy(now.first) }; clock = now }
-    override fun onStart() { super.onStart(); app.store.change { tidy(today()) }; tick(); app.updates.shown(); app.backup.opened(); Reminder.opened(this) }
+    override fun onStart() { super.onStart(); app.store.change { tidy(today()) }; tick(); visits++; app.updates.shown(); app.backup.opened(); Reminder.opened(this) }
     override fun onStop() { super.onStop(); app.updates.hidden() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,11 +80,11 @@ class MainActivity : ComponentActivity() {
         bars(); if (savedInstanceState == null) look(intent)
         setContent {
             LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(20_000); tick() } }
-            Theme { Surface(color = MaterialTheme.colorScheme.background) { App(app, clock.first, clock.second, ask) { ask = null } } }
+            Theme { Surface(color = MaterialTheme.colorScheme.background) { App(app, clock.first, clock.second, visits, ask) { ask = null } } }
         }
     }
     companion object {
-        const val ADD = "com.slamj.klar.ADD"; const val FOCUS = "com.slamj.klar.FOCUS"
+        const val ADD = "com.slamj.klar.ADD"; const val FOCUS = "com.slamj.klar.FOCUS"; const val EVENING = "com.slamj.klar.EVENING"
         fun focus(c: Context, task: Long): Intent = Intent(c, MainActivity::class.java).setAction(FOCUS).putExtra("task", task).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

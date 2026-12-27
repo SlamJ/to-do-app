@@ -39,6 +39,19 @@ fun SettingsScreen(app: KlarApp, back: () -> Unit) {
         }
         if (d.partsOn) FlowRow(horizontalArrangement = gap) { d.starts.forEachIndexed { i, m -> OutlinedButton({ picking = i }) { Text("${Part.entries[i + 1].label} ${clockText(m)}") } } }
 
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 16.dp)) { Text("Evening", style = type.titleMedium); Note("Shows what you got done, and lets you pick up to three things for tomorrow.") }
+            Switch(d.wind >= 0, { on -> store.change { copy(wind = if (on) Data().wind else -1) } }, Modifier.semantics { contentDescription = "Evening" })
+        }
+        if (d.wind >= 0) OutlinedButton({ picking = 3 }) { Text("Evening ${clockText(d.wind)}") }
+
+        Heading("Add from anywhere")
+        Note("Share a text or link from another app to Klar, or use a button in the quick settings, where Wi-Fi is.")
+        val tiles = LocalContext.current
+        FilledTonalButton({ tiles.getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(android.content.ComponentName(tiles, QuickAdd::class.java), tiles.getString(R.string.add), android.graphics.drawable.Icon.createWithResource(tiles, R.drawable.ic_note), tiles.mainExecutor) { r ->
+            if (r == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) android.widget.Toast.makeText(tiles, "It's already there", android.widget.Toast.LENGTH_SHORT).show()
+        } }) { Text("Add the button") }
+
         Heading("Calendar")
         val here = LocalContext.current; var refused by remember { mutableStateOf(false) }
         val permit = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> refused = !ok; if (ok) store.change { copy(calendar = true) } }
@@ -46,6 +59,10 @@ fun SettingsScreen(app: KlarApp, back: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 16.dp)) { Text("Show my calendar", style = type.titleMedium); Note("Events from Google Calendar and other calendars on this phone. Klar only reads them.") }
             Switch(shown, { on -> if (!on) store.change { copy(calendar = false) } else if (Agenda.allowed(here)) store.change { copy(calendar = true) } else permit.launch(android.Manifest.permission.READ_CALENDAR) }, Modifier.semantics { contentDescription = "Show my calendar" })
+        }
+        if (shown) {
+            Note("Reminder to get ready, before you have to leave. Tap an event on Today to set how long you travel.")
+            FlowRow(horizontalArrangement = gap) { listOf(0, 15, 30, 60).forEach { m -> FilterChip(d.ready == m, { store.change { copy(ready = m) } }, { Text(if (m == 0) "Off" else lengthText(m)) }) } }
         }
         if (refused) { Note("Android didn't allow it. You can change that under Permissions.", true); TextButton({ runCatching { here.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${here.packageName}"))) } }) { Text("Open Android's settings") } }
 
@@ -76,7 +93,7 @@ fun SettingsScreen(app: KlarApp, back: () -> Unit) {
             d.recipes.forEach { r -> Row(verticalAlignment = Alignment.CenterVertically) { Text("${r.title} (${r.steps.size})", Modifier.weight(1f)); IconButton({ store.change { copy(recipes = recipes - r) } }) { Icon(Icons.Rounded.Close, "Forget ${r.title}") } } }
         }
     }
-    if (picking >= 0) TimeDialog(d.starts[picking], { picking = -1 }) { new -> store.change { copy(starts = starts.mapIndexed { i, s -> if (i == picking) new else s }) }; picking = -1 }
+    if (picking >= 0) TimeDialog(if (picking == 3) d.wind else d.starts[picking], { picking = -1 }) { new -> store.change { if (picking == 3) copy(wind = new) else copy(starts = starts.mapIndexed { i, s -> if (i == picking) new else s }) }; picking = -1 }
     found?.let { f -> AlertDialog({ found = null }, title = { Text("Restore this backup?") }, text = { Text("It has ${f.tasks.count { it.open }} open tasks. They replace everything that is in the app now, which has ${d.tasks.count { it.open }}.") },
         confirmButton = { TextButton({ store.change { f.tidy(today()) }; found = null }) { Text("Replace") } }, dismissButton = { TextButton({ found = null }) { Text("Cancel") } }) }
 }

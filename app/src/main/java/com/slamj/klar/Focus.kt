@@ -39,6 +39,7 @@ fun FocusScreen(store: Store, start: Long, today: Long, minute: Int, back: () ->
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                 Text(if (t == null) "Nothing to do right now" else "Done!", style = type.displaySmall)
                 if (t != null) Text(t.title, style = type.titleLarge, color = muted, textAlign = TextAlign.Center)
+                if (t != null && t.spent > 0) Text("It took you ${lengthText(minutes(t.spent))}." + if (t.guess > 0) " You guessed ${lengthText(t.guess)}." else "", color = muted, textAlign = TextAlign.Center)
                 Text(if (other == null) "You can stop here. Well done." else "Take a breath. Then, if you like:", style = type.bodyLarge)
                 if (other != null) Text(other.title, style = type.titleLarge, textAlign = TextAlign.Center)
             }
@@ -49,13 +50,11 @@ fun FocusScreen(store: Store, start: Long, today: Long, minute: Int, back: () ->
             if (step != null) Text("${t.title} · step ${t.steps.count { it.done } + 1} of ${t.steps.size}", color = muted, style = type.titleMedium, textAlign = TextAlign.Center)
             Text(step?.text ?: t.title, style = type.headlineLarge, textAlign = TextAlign.Center)
             val timer = d.timer?.takeIf { it.task == t.id }
-            if (timer != null) { Ring(timer); TextButton({ store.change { copy(timer = null) } }) { Text("Stop the timer") } }
+            if (timer != null) { Ring(timer); TextButton({ store.change { rest(System.currentTimeMillis()).copy(timer = null) } }) { Text("Stop the timer") } }
             else {
                 Text("Start with a few minutes. You may stop after that.", color = muted, textAlign = TextAlign.Center)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(5, 15, 25).forEach { m -> FilledTonalButton({
-                    val end = System.currentTimeMillis() + m * 60_000L
-                    // Working on it is an answer, so its reminder waits until the timer is over.
-                    store.change { copy(timer = Timer(t.id, end, m)).snooze(t.id, end + every * 60_000L) }; Reminder.clear(context, t.id)
+                    store.change { start(t.id, m, System.currentTimeMillis()) }; Reminder.clear(context, t.id)
                 }) { Text("$m min") } } }
             }
         }

@@ -14,6 +14,7 @@ class Reminder : BroadcastReceiver() {
             NOT_TODAY -> store.change { notToday(id, today) }
             ASK -> { var say = emptyList<Nudge>(); store.change { nudge(ZonedDateTime.now(), if (calendar) Agenda.read(c, today, 1) else emptyList()).let { say = it.second; it.first } }; say.forEach { show(c, it) } }
         }
+        Agenda.refresh(c, store.data)
         // Also after a restart, an update or a new time zone, which clear or shift alarms.
         set(c, store.data)
     }
@@ -39,6 +40,16 @@ class Reminder : BroadcastReceiver() {
                     .setContentIntent(if (first != null && !morning) open(first.id) else PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                 1
             }
+            is Nudge.Ready -> {
+                val e = n.event; b.setContentTitle("${e.title} at ${clockText(e.time)}").setAutoCancel(true).setContentIntent(PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                    .setContentText(if (n.left == 0) "Time to go." else if (n.travel > 0) "Leave in ${n.left} minutes. Time to get ready." else "It starts in ${n.left} minutes. Time to get ready.")
+                10 + (e.id % 80).toInt()
+            }
+            is Nudge.Evening -> {
+                b.setContentTitle(if (n.done > 0) "You got ${things(n.done)} done today" else "The day is almost over").setContentText("Pick up to three things for tomorrow?").setAutoCancel(true)
+                    .setContentIntent(PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).setAction(MainActivity.EVENING), PendingIntent.FLAG_IMMUTABLE))
+                3
+            }
             is Nudge.Time -> { b.setContentTitle("${n.minutes} minutes are over").setContentText("Well done for starting. Go on, or take a break?").setAutoCancel(true).setContentIntent(open(n.task?.id ?: 0)); 2 }
         }
         c.getSystemService(NotificationManager::class.java).notify(number, b.build())
@@ -54,14 +65,14 @@ class Reminder : BroadcastReceiver() {
 
         /** Sets the one alarm, and takes away notifications of tasks that are done or moved. */
         fun set(c: Context, d: Data) {
-            val alarms = c.getSystemService(AlarmManager::class.java); val ask = send(c, ASK, 0); val at = d.nextAlarm(ZonedDateTime.now())
+            val alarms = c.getSystemService(AlarmManager::class.java); val ask = send(c, ASK, 0); val at = d.nextAlarm(ZonedDateTime.now(), Agenda.near)
             if (at == null) alarms.cancel(ask) else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, ask)
             val notes = c.getSystemService(NotificationManager::class.java); val today = today()
             notes.activeNotifications.filter { it.id >= FIRST }.forEach { n -> if (d.task((n.id - FIRST).toLong())?.let { it.open && it.day == today } != true) notes.cancel(n.id) }
         }
         fun clear(c: Context, id: Long) = c.getSystemService(NotificationManager::class.java).cancel(noteOf(id))
         /** With the app open, only what still waits for an answer stays. */
-        fun opened(c: Context) = c.getSystemService(NotificationManager::class.java).run { cancel(1); cancel(2) }
+        fun opened(c: Context) = c.getSystemService(NotificationManager::class.java).run { cancel(1); cancel(2); cancel(3) }
         fun allowed(c: Context) = c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
     }
 }

@@ -76,12 +76,13 @@ fun SubPage(title: String, back: () -> Unit, action: @Composable () -> Unit = {}
 }
 
 @Composable
-fun App(app: KlarApp, today: Long, minute: Int, ask: Ask?, asked: () -> Unit) {
+fun App(app: KlarApp, today: Long, minute: Int, visits: Int, ask: Ask?, asked: () -> Unit) {
     val store = app.store; val scope = rememberCoroutineScope(); val snack = remember { SnackbarHostState() }
     // "", "settings", "edit" or "focus", with the task it is about.
     var page by rememberSaveable { mutableStateOf("") }; var about by rememberSaveable { mutableLongStateOf(0) }
     var tab by rememberSaveable { mutableIntStateOf(0) }; var adding by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(ask) { when (ask) { Ask.Add -> { page = ""; adding = true }; is Ask.Focus -> { adding = false; about = ask.task; page = "focus" }; null -> {} }; if (ask != null) asked() }
+    var shared by rememberSaveable { mutableStateOf("") }; var leave by rememberSaveable { mutableStateOf(false) }; val activity = LocalContext.current as? android.app.Activity
+    LaunchedEffect(ask) { when (ask) { is Ask.Add -> { page = ""; shared = ask.text; leave = ask.back; adding = true }; Ask.Evening -> { adding = false; page = "evening" }; is Ask.Focus -> { adding = false; about = ask.task; page = "focus" }; null -> {} }; if (ask != null) asked() }
     val go = { p: String, id: Long -> about = id; page = p }
     /** Does something to a task, and offers to take it back. */
     fun undoable(what: String, t: Task, f: Data.() -> Data) {
@@ -89,11 +90,12 @@ fun App(app: KlarApp, today: Long, minute: Int, ask: Ask?, asked: () -> Unit) {
         scope.launch { snack.currentSnackbarData?.dismiss(); if (snack.showSnackbar(what, "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) store.change { putBack(t) } }
     }
     val d = store.data; val context = LocalContext.current; var events by remember { mutableStateOf(emptyList<Event>()) }
-    LaunchedEffect(d.calendar, today, minute) { events = if (d.calendar) withContext(Dispatchers.IO) { Agenda.read(context, today, 14) } else emptyList() }
+    LaunchedEffect(d.calendar, today, minute, visits) { events = if (d.calendar) withContext(Dispatchers.IO) { Agenda.read(context, today, 14) } else emptyList(); Agenda.refresh(context, d); Reminder.set(context, store.data) }
     Box(Modifier.fillMaxSize()) {
         when (page) {
             "settings" -> SettingsScreen(app) { page = "" }
             "edit" -> { val t = d.task(about); if (t == null) LaunchedEffect(Unit) { page = "" } else key(t.id) { EditScreen(store, t, today, { page = "" }) { undoable("Deleted", t) { remove(t.id) }; page = "" } } }
+            "evening" -> EveningScreen(store, today, minute) { page = "" }
             "focus" -> key(about) { FocusScreen(store, about, today, minute) { page = "" } }
             else -> Scaffold(
                 bottomBar = { NavigationBar { listOf("Today" to Icons.Rounded.WbSunny, "Coming up" to Icons.Rounded.CalendarMonth, "Later" to Icons.Rounded.Inbox).forEachIndexed { i, (name, icon) -> NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(name) }) } } },
@@ -111,7 +113,13 @@ fun App(app: KlarApp, today: Long, minute: Int, ask: Ask?, asked: () -> Unit) {
     }
     // Never in the middle of a task.
     if (page == "" && !adding) UpdatePopup(app.updates)
-    if (adding) AddSheet(tab == 0, { adding = false }) { text, day -> store.change { add(text, day) }; adding = false }
+    // From another app you go back to where you were.
+    val closed = { adding = false; shared = ""; if (leave) activity?.moveTaskToBack(true); leave = false }
+    if (adding) key(shared) { AddSheet(shared, tab == 0 && shared.isEmpty(), closed) { text, day ->
+        store.change { add(text, day) }
+        if (leave) android.widget.Toast.makeText(context, if (day == null) "Kept for later" else "Added to today", android.widget.Toast.LENGTH_SHORT).show()
+        closed()
+    } }
 }
 
 @Composable
@@ -149,7 +157,7 @@ private const val FULL = 5
 private fun TodayScreen(app: KlarApp, today: Long, minute: Int, events: List<Event>, m: Modifier, go: (String, Long) -> Unit, undoable: (String, Task, Data.() -> Data) -> Unit) {
     val store = app.store; val d = store.data; val context = LocalContext.current
     val now = d.now(today, minute); val later = d.laterToday(today, minute); val left = d.left(today); val done = d.tasks.filter { it.done == today }
-    var showLater by rememberSaveable { mutableStateOf(false) }; var showDone by rememberSaveable { mutableStateOf(false) }; var choosing by rememberSaveable { mutableStateOf(false) }
+    var showLater by rememberSaveable { mutableStateOf(false) }; var showDone by rememberSaveable { mutableStateOf(false) }; var choosing by rememberSaveable { mutableStateOf(false) }; var tired by rememberSaveable { mutableStateOf(false) }
     var allowed by remember { mutableStateOf(Reminder.allowed(context)) }
     LaunchedEffect(minute) { allowed = Reminder.allowed(context) }
     val permit = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -162,6 +170,7 @@ private fun TodayScreen(app: KlarApp, today: Long, minute: Int, events: List<Eve
             Column(Modifier.weight(1f)) {
                 Text(LocalDate.ofEpochDay(today).format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)), Modifier.semantics { heading() }, style = type.headlineSmall)
                 Text(if (done.isEmpty()) "One thing at a time." else "${things(done.size)} done today", color = muted)
+                val planned = (now + later).sumOf { it.guess }; if (planned > 0) Text("About ${lengthText(planned)} planned", color = muted)
             }
             IconButton({ go("settings", 0) }) { Icon(Icons.Rounded.Settings, "Settings") }
         } }
@@ -180,8 +189,12 @@ private fun TodayScreen(app: KlarApp, today: Long, minute: Int, events: List<Eve
             }
         } }
         val dates = events.filter { it.day == today }
-        if (dates.isNotEmpty()) item { Tile(color = MaterialTheme.colorScheme.surfaceContainer) { Text("In your calendar", color = muted, style = type.bodyMedium); dates.forEach { EventRow(it) } } }
+        if (dates.isNotEmpty()) item { Tile(color = MaterialTheme.colorScheme.surfaceContainer) { Text("In your calendar", color = muted, style = type.bodyMedium); dates.forEach { EventRow(it, store) } } }
         if (now.isNotEmpty()) item { BigButton("Just one thing") { go("focus", 0) } }
+        if (now.isNotEmpty() || later.isNotEmpty()) item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (now.size > 1) FilledTonalButton({ val t = now.firstOrNull { it.time in 0..minute } ?: now.random(); store.change { start(t.id, 5, System.currentTimeMillis()) }; Reminder.clear(context, t.id); go("focus", t.id) }) { Text("Pick for me") }
+            TextButton({ tired = true }) { Text("Low energy") }
+        } }
         if (now.size + later.size > FULL) item { Tile(color = MaterialTheme.colorScheme.tertiaryContainer) {
             Text("That's a full day", style = type.titleMedium); Text("Pick what matters most. The rest can wait until tomorrow.")
             Button({ choosing = true }) { Text("Help me choose") }
@@ -200,26 +213,59 @@ private fun TodayScreen(app: KlarApp, today: Long, minute: Int, events: List<Eve
             item { Fold("Done today: ${done.size}", showDone) { showDone = !showDone } }
             if (showDone) items(done, { it.id }) { TaskRow(store, it, today) { go("edit", it.id) } }
         }
+        if (partOf(minute) == Part.EVENING) item { TextButton({ go("evening", 0) }, contentPadding = PaddingValues(0.dp)) { Text("Plan tomorrow", style = type.titleMedium) } }
     }
-    if (choosing) Choose(now + later, { choosing = false }) { keep -> store.change { (now + later).filter { it.id !in keep }.fold(this) { d, t -> d.notToday(t.id, today) } }; choosing = false }
+    val all = now + later; val keep = { ids: Set<Long> -> store.change { all.filter { it.id !in ids }.fold(this) { d, t -> d.notToday(t.id, today) } }; choosing = false; tired = false }
+    // What has a time is likely an appointment, so it starts ticked.
+    if (choosing) Choose("What has to happen today?", "About three is plenty. The others move to their next day.", all, all.filter { it.time >= 0 }, false, { choosing = false }, keep)
+    if (tired) Choose("What can you manage today?", "Easy things and those with a time are ticked. The rest moves to its next day. That's fine.", all, all.filter { it.time >= 0 || it.easy || it.guess in 1..5 }, true, { tired = false }, keep)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EventRow(e: Event) = Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    Text(if (e.time >= 0) clockText(e.time) else "All day", Modifier.widthIn(min = 52.dp), color = MaterialTheme.colorScheme.primary, style = type.titleSmall); Text(e.title, style = type.bodyLarge)
+private fun EventRow(e: Event, store: Store) {
+    var ask by remember { mutableStateOf(false) }; val way = store.data.travel[e.id] ?: 0
+    Row(Modifier.fillMaxWidth().clickable(e.time >= 0, "Set the travel time") { ask = true }.heightIn(min = if (e.time >= 0) 44.dp else 0.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Text(if (e.time >= 0) clockText(e.time) else "All day", Modifier.widthIn(min = 52.dp), color = MaterialTheme.colorScheme.primary, style = type.titleSmall)
+        Column { Text(e.title, style = type.bodyLarge); if (e.time >= 0 && way > 0) Text("Leave at ${clockText(Math.floorMod(e.time - way, 1440))}", color = muted, style = type.bodyMedium) }
+    }
+    if (ask) AlertDialog({ ask = false }, title = { Text(e.title) }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("How long does it take to get there?")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(0, 10, 20, 30, 45, 60, 90).forEach { m -> FilterChip(way == m, { store.change { copy(travel = if (m == 0) travel - e.id else travel + (e.id to m)) }; ask = false }, { Text(if (m == 0) "No travel" else lengthText(m)) }) } }
+        if (store.data.ready > 0) Text("Klar reminds you ${lengthText(store.data.ready)} before you have to leave.", color = muted)
+    } }, confirmButton = { TextButton({ ask = false }) { Text("Close") } })
+}
+
+private const val PLENTY = 3
+
+/** The end of the day: what you did, and a small plan for tomorrow. */
+@Composable
+private fun EveningScreen(store: Store, today: Long, minute: Int, back: () -> Unit) {
+    val d = store.data; val done = d.tasks.filter { it.done == today }; val open = d.forTomorrow(today, minute); val planned = d.today(today + 1)
+    var picked by remember { mutableStateOf(emptySet<Long>()) }
+    SubPage("The day is done", back, bottom = { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        BigButton(if (picked.isEmpty()) "Good night" else "That's my tomorrow") { store.change { picked.fold(this) { x, id -> x.move(id, today + 1) } }; back() }
+    } }) {
+        if (done.isNotEmpty()) Tile { Text("You did this today", style = type.titleMedium); done.forEach { Text("✓  ${it.title}") } } else Text("Some days are like that. Tomorrow is a new one.", color = muted)
+        if (planned.isNotEmpty()) { Heading("Already there tomorrow"); planned.forEach { Text(listOfNotNull(if (it.time >= 0) clockText(it.time) else null, it.title).joinToString("  ")) } }
+        if (open.isNotEmpty()) {
+            Heading("Up to three for tomorrow")
+            open.forEach { t -> val on = t.id in picked; val can = on || picked.size < PLENTY; val tick = { picked = if (on) picked - t.id else picked + t.id }
+                Row(Modifier.fillMaxWidth().clickable(can, onClick = tick).alpha(if (can) 1f else .5f), verticalAlignment = Alignment.CenterVertically) { Checkbox(on, { tick() }, enabled = can); Text(t.title, style = type.bodyLarge) } }
+        }
+    }
 }
 
 @Composable
 private fun Fold(text: String, open: Boolean, onClick: () -> Unit) = TextButton(onClick, contentPadding = PaddingValues(0.dp)) { Text(text, style = type.titleMedium); Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }
 
 @Composable
-private fun Choose(tasks: List<Task>, close: () -> Unit, keep: (Set<Long>) -> Unit) {
-    // What has a time is likely an appointment, so it starts ticked.
-    var picked by remember { mutableStateOf(tasks.filter { it.time >= 0 }.map { it.id }.toSet()) }
-    AlertDialog(close, title = { Text("What has to happen today?") }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-        Text("About three is plenty. The others move to their next day.", color = muted)
+private fun Choose(title: String, about: String, tasks: List<Task>, start: List<Task>, none: Boolean, close: () -> Unit, keep: (Set<Long>) -> Unit) {
+    var picked by remember { mutableStateOf(start.map { it.id }.toSet()) }
+    AlertDialog(close, title = { Text(title) }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+        Text(about, color = muted)
         tasks.forEach { t -> val on = t.id in picked; Row(Modifier.fillMaxWidth().clickable { picked = if (on) picked - t.id else picked + t.id }, verticalAlignment = Alignment.CenterVertically) { Checkbox(on, { picked = if (on) picked - t.id else picked + t.id }); Text(t.title) } }
-    } }, confirmButton = { Button({ keep(picked) }, enabled = picked.isNotEmpty()) { Text("Keep these") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
+    } }, confirmButton = { Button({ keep(picked) }, enabled = none || picked.isNotEmpty()) { Text(if (picked.isEmpty()) "Rest today" else "Keep these") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
 }
 
 @Composable
@@ -228,7 +274,7 @@ private fun ComingScreen(store: Store, today: Long, events: List<Event>, m: Modi
     List(m) {
         item { Text("Coming up", Modifier.semantics { heading() }, style = type.headlineSmall) }
         if (days.isEmpty()) item { Text("Nothing scheduled. Open a task to give it a day.", color = muted) }
-        days.forEach { day -> item(key = "day$day") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Heading(dayText(day, today)); events.filter { it.day == day }.forEach { EventRow(it) } } }; items(store.data.today(day), { it.id }) { TaskRow(store, it, today) { go("edit", it.id) } } }
+        days.forEach { day -> item(key = "day$day") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Heading(dayText(day, today)); events.filter { it.day == day }.forEach { EventRow(it, store) } } }; items(store.data.today(day), { it.id }) { TaskRow(store, it, today) { go("edit", it.id) } } }
     }
 }
 
@@ -247,8 +293,8 @@ private fun LaterScreen(store: Store, today: Long, m: Modifier, go: (String, Lon
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddSheet(todayFirst: Boolean, close: () -> Unit, add: (String, Long?) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }; val focus = remember { FocusRequester() }
+private fun AddSheet(start: String, todayFirst: Boolean, close: () -> Unit, add: (String, Long?) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(start) }; val focus = remember { FocusRequester() }
     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { text = listOf(text, it).filter { s -> s.isNotBlank() }.joinToString("\n") } }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).imePadding(), Arrangement.spacedBy(12.dp)) {

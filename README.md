@@ -7,7 +7,11 @@ An Android to-do app that shows what counts now and keeps the rest out of sight.
 - **Just one thing**: one step on the whole screen, with a timer you can see. "I'm stuck" makes the step smaller.
 - **Schedule**: a day, a part of the day or a time, and weekdays to repeat on.
 - **Reminders** with a time come back until you tap Done, Snooze or Not today. The morning tells you everything planned for the day, and tasks without a time get one reminder when their part of the day starts.
-- **Calendar**: shows events from Google Calendar and other calendars on the phone, if you turn it on. It only reads them.
+- **Calendar**: shows events from Google Calendar and other calendars on the phone, if you turn it on. It only reads them. It reminds you to get ready, and to leave if you set how long you travel.
+- **Add from anywhere**: share a text or link to Klar, or use its button in the quick settings.
+- **Pick for me** chooses a task and starts five minutes. **Low energy** keeps what you can manage and moves the rest.
+- **Evening**: what you got done, and up to three things for tomorrow.
+- **Time guesses**: guess how long a task takes, and see how long it took.
 - **Add** takes a whole brain dump, typed or spoken: each line is a task. **Later** keeps what has no day yet.
 - **No guilt**: what is left from before asks once: today, tomorrow or let it go? There are no streaks.
 - **Backup**: one file, for example in Google Drive, that the app updates after every change.

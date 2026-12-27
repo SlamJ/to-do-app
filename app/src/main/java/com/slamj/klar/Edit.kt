@@ -71,6 +71,11 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
                 DayOfWeek.entries.forEach { w -> val bit = 1 shl (w.value - 1); Chip(w.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), t.days != EVERY_DAY && t.days and bit != 0) { days(if (t.days == EVERY_DAY) bit else t.days xor bit) } }
             }
         }
+        Heading("Time and energy")
+        FlowRow(horizontalArrangement = gap) { listOf(5, 15, 30, 60, 120).forEach { m -> Chip(lengthText(m), t.guess == m) { change { it.copy(guess = if (it.guess == m) 0 else m) } } } }
+        val took = store.data.lastTook(t.title); val factor = store.data.factor()
+        Text(if (took > 0) "Last time it took ${lengthText(took)}." else if (t.guess > 0 && factor != null && factor >= 1.3) "Things often take you longer than you think. Maybe count on ${lengthText((t.guess * factor / 5).toInt() * 5)}." else "How long do you think it takes? A wild guess is fine.", color = muted)
+        Chip("Easy, even when I'm tired", t.easy) { change { it.copy(easy = !it.easy) } }
     }
     if (helping) Helper(t.title, { helping = false }) { steps -> store.change { edit(t.id) { it.copy(steps = it.steps + steps.map { s -> Step(s) }) }.let { it.remember(it.task(t.id)!!) } }; helping = false }
     if (dayPick) {
