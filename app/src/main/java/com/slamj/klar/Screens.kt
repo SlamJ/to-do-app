@@ -8,11 +8,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -24,14 +27,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -39,6 +45,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -48,6 +56,7 @@ val type @Composable get() = MaterialTheme.typography
 val sentences = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
 fun clockText(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
 fun dayText(day: Long, today: Long) = when (day) { today -> "Today"; today + 1 -> "Tomorrow"; else -> LocalDate.ofEpochDay(day).format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)) }
+fun whenText(t: Task, today: Long) = listOfNotNull(if (t.days != 0) repeatText(t.days).replaceFirstChar { it.uppercase() } else dayText(t.day!!, today), if (t.time >= 0) "at ${clockText(t.time)}" else if (t.part != Part.ANY) "in the ${t.part.label.lowercase()}" else null).joinToString(" ")
 fun things(n: Int) = "$n ${if (n == 1) "thing" else "things"}"
 fun repeatText(days: Int) = when (days) { EVERY_DAY -> "every day"; 31 -> "on weekdays"; 96 -> "at weekends"; else -> "every " + java.time.DayOfWeek.entries.filter { days shr (it.value - 1) and 1 == 1 }.joinToString(", ") { it.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) } }
 
@@ -81,6 +90,7 @@ fun App(app: KlarApp, today: Long, minute: Int, visits: Int, ask: Ask?, asked: (
     // "", "settings", "edit" or "focus", with the task it is about.
     var page by rememberSaveable { mutableStateOf("") }; var about by rememberSaveable { mutableLongStateOf(0) }
     var tab by rememberSaveable { mutableIntStateOf(0) }; var adding by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf<Long?>(null) }; val chosen = picked?.takeIf { it >= today }
     var shared by rememberSaveable { mutableStateOf("") }; var leave by rememberSaveable { mutableStateOf(false) }; val activity = LocalContext.current as? android.app.Activity
     LaunchedEffect(ask) { when (ask) { is Ask.Add -> { page = ""; shared = ask.text; leave = ask.back; adding = true }; Ask.Evening -> { adding = false; page = "evening" }; is Ask.Focus -> { adding = false; about = ask.task; page = "focus" }; null -> {} }; if (ask != null) asked() }
     val go = { p: String, id: Long -> about = id; page = p }
@@ -104,7 +114,7 @@ fun App(app: KlarApp, today: Long, minute: Int, visits: Int, ask: Ask?, asked: (
                 val m = Modifier.padding(pad)
                 when (tab) {
                     0 -> TodayScreen(app, today, minute, events, m, go, ::undoable)
-                    1 -> ComingScreen(store, today, events, m, go)
+                    1 -> ComingScreen(store, today, events, visits, chosen, { picked = it }, m, go)
                     else -> LaterScreen(store, today, m, go)
                 }
             }
@@ -115,9 +125,13 @@ fun App(app: KlarApp, today: Long, minute: Int, visits: Int, ask: Ask?, asked: (
     if (page == "" && !adding) UpdatePopup(app.updates)
     // From another app you go back to where you were.
     val closed = { adding = false; shared = ""; if (leave) activity?.moveTaskToBack(true); leave = false }
-    if (adding) key(shared) { AddSheet(shared, tab == 0 && shared.isEmpty(), closed) { text, day ->
-        store.change { add(text, day) }
-        if (leave) android.widget.Toast.makeText(context, if (day == null) "Kept for later" else "Added to today", android.widget.Toast.LENGTH_SHORT).show()
+    if (adding) key(shared) { AddSheet(shared, tab == 0 && shared.isEmpty(), today, if (tab == 1 && shared.isEmpty() && !leave) chosen else null, closed) { new ->
+        store.change { add(new, ZonedDateTime.now()) }
+        val one = new.singleOrNull(); val id = store.data.last; val planned = new.any { it.day != null && (it.day != today || it.time >= 0) }
+        val said = if (!planned && new.all { it.day == null }) "Kept for later" else if (!planned) "Added to today" else if (one != null) "Planned: ${whenText(one, today)}" else "${things(new.size)} added"
+        if (leave) android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_SHORT).show()
+        // At the time itself is often too late, so a heads-up is one tap away.
+        else if (planned) scope.launch { snack.currentSnackbarData?.dismiss(); if (snack.showSnackbar(said, if (one != null && one.time >= 0) "Heads-up" else null, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) go("edit", id) }
         closed()
     } }
 }
@@ -136,7 +150,7 @@ fun TaskRow(store: Store, t: Task, today: Long, open: () -> Unit) {
             Checkbox(!t.open, { buzz(); store.change { if (t.open) finish(t.id, today) else reopen(t.id) } }, Modifier.semantics { contentDescription = t.title })
             Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                 Text(t.title, Modifier.alpha(if (t.open) 1f else .6f), style = type.titleMedium, textDecoration = if (t.open) null else TextDecoration.LineThrough)
-                val about = listOfNotNull(if (t.time >= 0) clockText(t.time) else null, if (t.days != 0) repeatText(t.days) else null, if (t.steps.isNotEmpty() && t.open) "${t.steps.count { it.done }} of ${t.steps.size} steps" else null)
+                val about = listOfNotNull(if (t.time >= 0) clockText(t.time) else null, if (t.travel > 0 && t.time >= 0) "leave at ${clockText(t.go)}" else null, if (t.days != 0) repeatText(t.days) else null, if (t.steps.isNotEmpty() && t.open) "${t.steps.count { it.done }} of ${t.steps.size} steps" else null)
                 if (t.open && about.isNotEmpty()) Text(about.joinToString(" · "), color = muted, style = type.bodyMedium)
                 if (t.open && !steps) t.step?.let { Text("Next: ${it.text}", color = MaterialTheme.colorScheme.primary, style = type.bodyMedium) }
             }
@@ -192,7 +206,7 @@ private fun TodayScreen(app: KlarApp, today: Long, minute: Int, events: List<Eve
         if (dates.isNotEmpty()) item { Tile(color = MaterialTheme.colorScheme.surfaceContainer) { Text("In your calendar", color = muted, style = type.bodyMedium); dates.forEach { EventRow(it, store) } } }
         if (now.isNotEmpty()) item { BigButton("Just one thing") { go("focus", 0) } }
         if (now.isNotEmpty() || later.isNotEmpty()) item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (now.size > 1) FilledTonalButton({ val t = now.firstOrNull { it.time in 0..minute } ?: now.random(); store.change { start(t.id, 5, System.currentTimeMillis()) }; Reminder.clear(context, t.id); go("focus", t.id) }) { Text("Pick for me") }
+            if (now.size > 1) FilledTonalButton({ val t = now.firstOrNull { it.go in 0..minute } ?: now.random(); store.change { start(t.id, 5, System.currentTimeMillis()) }; Reminder.clear(context, t.id); go("focus", t.id) }) { Text("Pick for me") }
             TextButton({ tired = true }) { Text("Low energy") }
         } }
         if (now.size + later.size > FULL) item { Tile(color = MaterialTheme.colorScheme.tertiaryContainer) {
@@ -268,14 +282,62 @@ private fun Choose(title: String, about: String, tasks: List<Task>, start: List<
     } }, confirmButton = { Button({ keep(picked) }, enabled = none || picked.isNotEmpty()) { Text(if (picked.isEmpty()) "Rest today" else "Keep these") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
 }
 
+/** A month to look around in. Below it one day, or everything that comes when no day is chosen. */
 @Composable
-private fun ComingScreen(store: Store, today: Long, events: List<Event>, m: Modifier, go: (String, Long) -> Unit) {
-    val days = store.data.tasks.filter { it.open && it.day != null && it.day > today }.map { it.day!! }.plus(events.filter { it.day > today }.map { it.day }).toSortedSet()
+private fun ComingScreen(store: Store, today: Long, events: List<Event>, visits: Int, picked: Long?, pick: (Long?) -> Unit, m: Modifier, go: (String, Long) -> Unit) {
+    val d = store.data; val context = LocalContext.current; val first = YearMonth.from(LocalDate.ofEpochDay(today))
+    var ahead by rememberSaveable { mutableIntStateOf(0) }; val month = first.plusMonths(ahead.toLong()); val start = month.atDay(1).toEpochDay()
+    var dates by remember { mutableStateOf(emptyList<Event>()) }
+    LaunchedEffect(d.calendar, start, today, visits) { dates = if (d.calendar) withContext(Dispatchers.IO) { Agenda.read(context, start, month.lengthOfMonth()) } else emptyList() }
+    val turn = { by: Int -> ahead += by; pick(null) }
     List(m) {
-        item { Text("Coming up", Modifier.semantics { heading() }, style = type.headlineSmall) }
-        if (days.isEmpty()) item { Text("Nothing scheduled. Open a task to give it a day.", color = muted) }
-        days.forEach { day -> item(key = "day$day") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Heading(dayText(day, today)); events.filter { it.day == day }.forEach { EventRow(it, store) } } }; items(store.data.today(day), { it.id }) { TaskRow(store, it, today) { go("edit", it.id) } } }
+        item(key = "month") { Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)), Modifier.weight(1f).semantics { heading() }, style = type.headlineSmall)
+                IconButton({ turn(-1) }, enabled = ahead > 0) { Icon(Icons.Rounded.ChevronLeft, "Month before") }
+                IconButton({ turn(1) }) { Icon(Icons.Rounded.ChevronRight, "Next month") }
+            }
+            Month(month, today, picked, { d.marks(it) }, { day -> dates.any { it.day == day } }) { pick(if (it == picked) null else it) }
+        } }
+        if (picked != null) {
+            val tasks = d.today(picked); val repeats = d.repeatsOn(picked); val mine = dates.filter { it.day == picked }
+            item(key = "day$picked") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { Heading(dayText(picked, today)) }; TextButton({ pick(null) }) { Text("Show all") } }
+                mine.forEach { EventRow(it, store) }
+                if (tasks.isEmpty() && repeats.isEmpty() && mine.isEmpty()) Text("Nothing here yet. Tap Add to plan something.", color = muted)
+            } }
+            items(tasks, { it.id }) { TaskRow(store, it, today) { go("edit", it.id) } }
+            // Without a box: ticking it would finish the one before.
+            items(repeats, { "repeat${it.id}" }) { t -> Tile(Modifier.clickable { go("edit", t.id) }) { Text(t.title, style = type.titleMedium); Text(listOfNotNull(if (t.time >= 0) clockText(t.time) else null, repeatText(t.days)).joinToString(" · "), color = muted, style = type.bodyMedium) } }
+        } else {
+            val days = d.tasks.filter { it.open && it.day != null && it.day > today }.map { it.day!! }.plus(events.filter { it.day > today }.map { it.day }).toSortedSet()
+            item(key = "coming") { Text(if (days.isEmpty()) "Nothing scheduled. Tap Add to plan something." else "Coming up", Modifier.padding(top = 8.dp), color = muted) }
+            days.forEach { day -> item(key = "day$day") { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Heading(dayText(day, today)); events.filter { it.day == day }.forEach { EventRow(it, store) } } }; items(d.today(day), { it.id }) { TaskRow(store, it, today) { go("edit", it.id) } } }
+        }
     }
+}
+
+/** The days of a month, Monday first. One dot is for tasks, the other for the phone's calendar. */
+@Composable
+private fun Month(month: YearMonth, today: Long, picked: Long?, task: (Long) -> Boolean, event: (Long) -> Boolean, pick: (Long) -> Unit) = Column {
+    val colors = MaterialTheme.colorScheme; val empty = month.atDay(1).dayOfWeek.value - 1; val length = month.lengthOfMonth()
+    Row { java.time.DayOfWeek.entries.forEach { Text(it.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), Modifier.weight(1f).clearAndSetSemantics {}, color = muted, style = type.labelMedium, textAlign = TextAlign.Center) } }
+    for (week in 0 until (empty + length + 6) / 7) Row { for (i in 0..6) {
+        val n = week * 7 + i - empty + 1
+        if (n !in 1..length) Spacer(Modifier.weight(1f)) else {
+            val day = month.atDay(n).toEpochDay(); val on = day == picked; val mine = day >= today && task(day); val date = day >= today && event(day)
+            val ink = if (on) colors.onPrimary else if (day == today) colors.primary else colors.onSurface
+            Column(Modifier.weight(1f).height(48.dp).padding(2.dp).clip(MaterialTheme.shapes.medium).background(if (on) colors.primary else androidx.compose.ui.graphics.Color.Transparent)
+                .selectable(on, enabled = day >= today) { pick(day) }.clearAndSetSemantics { contentDescription = dayText(day, today) + if (mine || date) ", something planned" else "" },
+                Arrangement.Center, Alignment.CenterHorizontally) {
+                Text("$n", Modifier.alpha(if (day < today) .4f else 1f), color = ink, style = type.bodyLarge, fontWeight = if (day == today) FontWeight.Bold else null)
+                Row(Modifier.height(6.dp), Arrangement.spacedBy(3.dp)) {
+                    if (mine) Box(Modifier.size(6.dp).background(if (on) colors.onPrimary else colors.primary, CircleShape))
+                    if (date) Box(Modifier.size(6.dp).background(if (on) colors.onPrimary else colors.tertiary, CircleShape))
+                }
+            }
+        }
+    } }
 }
 
 @Composable
@@ -293,20 +355,38 @@ private fun LaterScreen(store: Store, today: Long, m: Modifier, go: (String, Lon
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddSheet(start: String, todayFirst: Boolean, close: () -> Unit, add: (String, Long?) -> Unit) {
+private fun AddSheet(start: String, todayFirst: Boolean, today: Long, chosen: Long?, close: () -> Unit, add: (List<Task>) -> Unit) {
+    var dayPick by rememberSaveable { mutableStateOf(false) }; var timeFor by rememberSaveable { mutableStateOf<Long?>(null) }
     var text by rememberSaveable { mutableStateOf(start) }; val focus = remember { FocusRequester() }
+    // What names its own day or time goes there. The buttons are for the rest.
+    var literal by rememberSaveable { mutableStateOf(false) }; val lines = linesOf(text); val found = if (literal) lines.map { null } else lines.map { understand(it, today, minute()) }
+    val put = { day: Long?, time: Int -> add(lines.mapIndexed { i, s -> found[i] ?: Task(0, s, day = day, time = time) }) }
     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { text = listOf(text, it).filter { s -> s.isNotBlank() }.joinToString("\n") } }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).imePadding(), Arrangement.spacedBy(12.dp)) {
             Text("What's on your mind?", style = type.titleLarge)
-            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("Each line becomes its own task") }, minLines = 2, maxLines = 8, keyboardOptions = sentences,
+            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("Return the rental tomorrow at 10") }, minLines = 2, maxLines = 8, keyboardOptions = sentences,
                 trailingIcon = { IconButton({ runCatching { speak.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) } }) { Icon(Icons.Rounded.Mic, "Speak") } })
+            val ok = text.isNotBlank(); val clear = found.filterNotNull(); val all = ok && clear.size == lines.size
+            if (clear.isNotEmpty()) Tile(color = MaterialTheme.colorScheme.secondaryContainer) {
+                clear.take(4).forEach { t -> Column { Text(t.title, style = type.titleMedium); Text(whenText(t, today), color = MaterialTheme.colorScheme.primary) } }
+                if (clear.size > 4) Text("and ${clear.size - 4} more", color = muted)
+                TextButton({ literal = true }, contentPadding = PaddingValues(0.dp)) { Text("Keep it as I wrote it") }
+            } else Text("Each line becomes its own task.", color = muted, style = type.bodyMedium)
+            if (all) BigButton("Add") { put(null, -1) } else {
+            if (clear.isNotEmpty()) Text("And the rest?", color = muted)
+            // A day chosen in the calendar only needs a time.
+            if (chosen != null) Button({ timeFor = chosen }, Modifier.fillMaxWidth().heightIn(min = 52.dp), ok) { Text(dayText(chosen, today)) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val ok = text.isNotBlank(); val m = Modifier.weight(1f).heightIn(min = 52.dp)
-                @Composable fun one(name: String, first: Boolean, day: () -> Long?) = if (first) Button({ add(text, day()) }, m, ok) { Text(name) } else FilledTonalButton({ add(text, day()) }, m, ok) { Text(name) }
-                one("Today", todayFirst) { today() }; one("Later", !todayFirst) { null }
+                val m = Modifier.weight(1f).heightIn(min = 52.dp)
+                @Composable fun one(name: String, first: Boolean, day: () -> Long?) = if (first) Button({ put(day(), -1) }, m, ok) { Text(name) } else FilledTonalButton({ put(day(), -1) }, m, ok) { Text(name) }
+                if (chosen != today) one("Today", todayFirst) { today() }; one("Later", !todayFirst && chosen == null) { null }
+            }
+            if (chosen == null) OutlinedButton({ dayPick = true }, Modifier.fillMaxWidth().heightIn(min = 52.dp), ok) { Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Pick a day and time") }
             }
         }
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    if (dayPick) DayDialog(today + 1, today, { dayPick = false }) { dayPick = false; timeFor = it }
+    timeFor?.let { day -> TimeDialog(if (day == today) nextHour() else 10 * 60, { timeFor = null }, { put(day, -1) }) { put(day, it) } }
 }

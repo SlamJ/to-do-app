@@ -96,6 +96,38 @@ class ModelTest {
         val d = Data(listOf(Task(1, "later"), Task(2, "tonight", day = monday, time = 22 * 60), Task(3, "today", day = monday), Task(4, "next", day = monday + 1)))
         assertEquals(listOf(3L, 1L), d.forTomorrow(monday, 20 * 60).map { it.id })
     }
+    @Test fun aPlannedTimeRingsThatDay() {
+        val d = Data(partsOn = false, wind = -1).add(listOf(Task(0, "Return the rental", day = monday + 1, time = 10 * 60)), at(8))
+        assertEquals(ms(10, 0, monday + 1), d.nextAlarm(at(12))); assertTrue(d.nudge(at(10)).second.isEmpty())
+        assertEquals(listOf(1L), d.now(monday + 1, 9 * 60).map { it.id }); assertEquals(1, d.nudge(at(10, 0, monday + 1)).second.size)
+    }
+    @Test fun aTimeThatIsOverWaitsALittle() {
+        fun quiet(day: Long, time: Int) = Data().add(listOf(Task(0, "x", day = day, time = time)), at(12)).tasks.single().quiet
+        assertEquals(ms(12, 15), quiet(monday, 10 * 60)); assertEquals(0L, quiet(monday, 13 * 60)); assertEquals(0L, quiet(monday + 1, 10 * 60)); assertEquals(0L, quiet(monday, -1))
+    }
+    @Test fun aHeadsUpComesOnceAndThenItIsTimeToGo() {
+        val t = Task(1, "Rental", day = monday, time = 10 * 60, travel = 30, before = 60); val d = one(t); assertEquals(ms(8, 30), d.nextAlarm(at(8)))
+        val (e, say) = d.nudge(at(8, 30)); assertEquals(listOf<Nudge>(Nudge.Soon(t, 60)), say); assertTrue(e.nudge(at(8, 31)).second.isEmpty())
+        assertEquals(ms(9, 30), e.nextAlarm(at(8, 31))); assertTrue(e.nudge(at(9, 30)).second.single() is Nudge.One)
+        // The phone was off: late is fine, but not once it is time to go.
+        assertEquals(listOf<Nudge>(Nudge.Soon(t, 15)), d.nudge(at(9, 15)).second); assertTrue(d.nudge(at(9, 45)).second.single() is Nudge.One)
+    }
+    @Test fun aHeadsUpCanComeTheDayBefore() {
+        val d = one(Task(1, "Rental", day = monday + 1, time = 10 * 60, before = 1440)); assertEquals(ms(10), d.nextAlarm(at(8)))
+        val (e, say) = d.nudge(at(10)); assertTrue(say.single() is Nudge.Soon); assertEquals(ms(10, 0, monday + 1), e.nextAlarm(at(10)))
+        assertEquals(listOf(1L), d.today(monday + 1).map { it.id })
+    }
+    @Test fun aHeadsUpFollowsWhatYouChange() {
+        val d = one(Task(1, "Rental", day = monday, time = 10 * 60)).plan(1, at(9, 30)) { it.copy(before = 60) }
+        assertTrue(d.nudge(at(9, 30)).second.isEmpty()); assertEquals(ms(10), d.nextAlarm(at(9, 30)))
+        assertEquals(ms(11), d.plan(1, at(9, 30)) { it.copy(time = 12 * 60) }.nextAlarm(at(9, 30)))
+        val again = one(Task(1, "x", day = monday, time = 10 * 60, before = 60, days = EVERY_DAY)).nudge(at(9)).first.finish(1, monday); assertEquals(ms(9, 0, monday + 1), again.nextAlarm(at(9, 1)))
+    }
+    @Test fun theCalendarShowsRepeatsToCome() {
+        val d = Data(listOf(Task(1, "Bins", day = monday, days = 1), Task(2, "Pill", day = monday, days = EVERY_DAY), Task(3, "Rental", day = monday + 2)))
+        assertEquals(listOf(1L, 2L), d.repeatsOn(monday + 7).map { it.id }); assertTrue(d.repeatsOn(monday).isEmpty())
+        assertEquals(listOf(monday, monday + 2, monday + 7), (monday..monday + 7).filter { d.marks(it) })
+    }
     @Test fun nothingToDoNeverWakesThePhone() = assertNull(Data().nextAlarm(at(8)))
     @Test fun timerEnds() {
         val d = one(pill.copy(time = -1)).copy(timer = Timer(1, ms(10), 5)); assertEquals(ms(10), d.nextAlarm(at(9, 55)))
@@ -106,7 +138,7 @@ class ModelTest {
         assertEquals(listOf(4L, 3L, 2L), d.now(monday, 14 * 60).map { it.id }); assertEquals(listOf(1L), d.laterToday(monday, 14 * 60).map { it.id })
     }
     @Test fun theFileKeepsEverything() {
-        val d = Data(listOf(pill.copy(easy = true, guess = 5, spent = 6, steps = listOf(Step("a", true)), days = 3, quiet = 5, next = 2), Task(2, "å", done = monday)), listOf(Recipe("r", listOf("x", "y"))), 9, false, listOf(1, 2, 3), 4, 30, Timer(1, 7, 5), true, Work(1, 2, 3), 5, 6, 7, mapOf(8L to 9), 10)
+        val d = Data(listOf(pill.copy(easy = true, guess = 5, spent = 6, before = 7, travel = 8, told = 9, steps = listOf(Step("a", true)), days = 3, quiet = 5, next = 2), Task(2, "å", done = monday)), listOf(Recipe("r", listOf("x", "y"))), 9, false, listOf(1, 2, 3), 4, 30, Timer(1, 7, 5), true, Work(1, 2, 3), 5, 6, 7, mapOf(8L to 9), 10)
         assertEquals(d, read(d.write())); assertEquals(Data(), read("""{"app":"klar","last":0,"starts":[540,780,1080],"tasks":[],"recipes":[]}"""))
     }
 }

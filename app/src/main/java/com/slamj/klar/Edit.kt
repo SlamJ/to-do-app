@@ -18,6 +18,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import java.time.DayOfWeek
+import java.time.ZonedDateTime
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -26,7 +27,7 @@ private val next = KeyboardOptions(capitalization = KeyboardCapitalization.Sente
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () -> Unit) {
-    val change = { f: (Task) -> Task -> store.change { edit(t.id, f) } }
+    val change = { f: (Task) -> Task -> store.change { plan(t.id, ZonedDateTime.now(), f) } }
     var title by rememberSaveable { mutableStateOf(t.title) }; var dayPick by rememberSaveable { mutableStateOf(false) }; var timePick by rememberSaveable { mutableStateOf(false) }; var helping by rememberSaveable { mutableStateOf(false) }
     val gap = Arrangement.spacedBy(8.dp)
     SubPage("Task", back, { IconButton(delete) { Icon(Icons.Rounded.DeleteOutline, "Delete") } }, { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { BigButton("Save", onClick = back) } }) {
@@ -50,8 +51,8 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
 
         Heading("Which day")
         FlowRow(horizontalArrangement = gap) {
-            Chip("Today", t.day == today) { change { it.copy(day = today, quiet = 0) } }
-            Chip("Tomorrow", t.day == today + 1) { change { it.copy(day = today + 1, quiet = 0) } }
+            Chip("Today", t.day == today) { change { it.copy(day = today) } }
+            Chip("Tomorrow", t.day == today + 1) { change { it.copy(day = today + 1) } }
             val other = t.day != null && t.day != today && t.day != today + 1
             Chip(if (other) dayText(t.day!!, today) else "Pick a day", other) { dayPick = true }
             Chip("No day yet", t.day == null) { change { it.copy(day = null, days = 0) } }
@@ -60,10 +61,18 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
             Heading("When")
             FlowRow(horizontalArrangement = gap) { Part.entries.forEach { p -> Chip(p.label, t.time < 0 && t.part == p) { change { it.copy(part = p, time = -1) } } } }
             FlowRow(horizontalArrangement = gap) {
-                Chip(if (t.time < 0) "Remind me at a time" else "Reminder at ${clockText(t.time)}", t.time >= 0) { timePick = true }
+                Chip(if (t.time < 0) "Set a time" else "At ${clockText(t.time)}", t.time >= 0) { timePick = true }
                 if (t.time >= 0) TextButton({ change { it.copy(time = -1, part = partOf(it.time)) } }) { Text("Remove") }
             }
-            if (t.time >= 0) Text("It comes back every ${store.data.every} minutes until you answer.", color = muted)
+            if (t.time >= 0) {
+                Heading("Getting there")
+                FlowRow(horizontalArrangement = gap) { listOf(10, 20, 30, 45, 60, 90).forEach { m -> Chip(lengthText(m), t.travel == m) { change { it.copy(travel = if (it.travel == m) 0 else m) } } } }
+                Heading("Heads-up before")
+                FlowRow(horizontalArrangement = gap) { listOf(10, 30, 60, 120, 1440).forEach { m -> Chip(if (m == 1440) "A day" else lengthText(m), t.before == m) { change { it.copy(before = if (it.before == m) 0 else m) } } } }
+                val early = t.go - t.before
+                Text((if (t.before > 0) "Heads-up at ${clockText(Math.floorMod(early, 1440))}${if (early < 0) " the day before" else ""}. " else "") + (if (t.travel > 0) "Leave at ${clockText(t.go)}. " else "") +
+                    "${if (t.travel > 0) "When you have to leave" else "At ${clockText(t.time)}"} Klar reminds you every ${store.data.every} minutes until you answer.", color = muted)
+            }
             Heading("Repeat")
             fun days(new: Int) = change { it.copy(days = new, day = if (new != 0 && !repeatsOn(new, it.day!!)) nextDay(new, today) else it.day) }
             FlowRow(horizontalArrangement = gap) {
@@ -78,25 +87,30 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
         Chip("Easy, even when I'm tired", t.easy) { change { it.copy(easy = !it.easy) } }
     }
     if (helping) Helper(t.title, { helping = false }) { steps -> store.change { edit(t.id) { it.copy(steps = it.steps + steps.map { s -> Step(s) }) }.let { it.remember(it.task(t.id)!!) } }; helping = false }
-    if (dayPick) {
-        val state = rememberDatePickerState((t.day ?: today) * 86_400_000L, selectableDates = object : SelectableDates { override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / 86_400_000L >= today })
-        DatePickerDialog({ dayPick = false }, { TextButton({ state.selectedDateMillis?.let { ms -> change { it.copy(day = ms / 86_400_000L, quiet = 0) } }; dayPick = false }) { Text("OK") } }, dismissButton = { TextButton({ dayPick = false }) { Text("Cancel") } }) { DatePicker(state) }
-    }
-    if (timePick) TimeDialog(if (t.time >= 0) t.time else (minute() / 60 + 1).coerceAtMost(23) * 60, { timePick = false }) { m ->
-        // A time that is already over would ring at once.
-        val over = t.day == today && m <= minute()
-        change { it.copy(time = m, quiet = if (over) System.currentTimeMillis() + store.data.every * 60_000L else 0) }; timePick = false
+    if (dayPick) DayDialog(t.day ?: today, today, { dayPick = false }) { day -> change { it.copy(day = day) }; dayPick = false }
+    if (timePick) TimeDialog(if (t.time >= 0) t.time else nextHour(), { timePick = false }) { m ->
+        change { it.copy(time = m) }; timePick = false
     }
 }
 
 @Composable
 private fun Chip(text: String, on: Boolean, onClick: () -> Unit) = FilterChip(on, onClick, { Text(text) }, leadingIcon = if (on) { { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) } } else null)
 
+fun nextHour() = (minute() / 60 + 1).coerceAtMost(23) * 60
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimeDialog(start: Int, close: () -> Unit, pick: (Int) -> Unit) {
+fun DayDialog(start: Long, today: Long, close: () -> Unit, pick: (Long) -> Unit) {
+    val state = rememberDatePickerState(start * 86_400_000L, selectableDates = object : SelectableDates { override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / 86_400_000L >= today })
+    DatePickerDialog(close, { TextButton({ state.selectedDateMillis?.let { pick(it / 86_400_000L) } ?: close() }) { Text("OK") } }, dismissButton = { TextButton(close) { Text("Cancel") } }) { DatePicker(state) }
+}
+
+/** With [none] it also offers to go without a time. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimeDialog(start: Int, close: () -> Unit, none: (() -> Unit)? = null, pick: (Int) -> Unit) {
     val state = rememberTimePickerState(start / 60, start % 60, DateFormat.is24HourFormat(LocalContext.current))
-    AlertDialog(close, text = { TimePicker(state) }, confirmButton = { TextButton({ pick(state.hour * 60 + state.minute) }) { Text("OK") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
+    AlertDialog(close, text = { TimePicker(state) }, confirmButton = { TextButton({ pick(state.hour * 60 + state.minute) }) { Text("OK") } }, dismissButton = { if (none != null) TextButton(none) { Text("No time") } else TextButton(close) { Text("Cancel") } })
 }
 
 @Composable

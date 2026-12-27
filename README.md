@@ -5,7 +5,10 @@ An Android to-do app that shows what counts now and keeps the rest out of sight.
 - **Today** shows this part of the day, and what is still open from earlier. The rest of the day is one line. With more than five tasks it helps you choose.
 - **Small steps**: "Help me break it down" asks for one step at a time, starting with a tiny one. Finished steps are kept, to use again.
 - **Just one thing**: one step on the whole screen, with a timer you can see. "I'm stuck" makes the step smaller.
-- **Schedule**: a day, a part of the day or a time, and weekdays to repeat on.
+- **Schedule**: a day, a part of the day or a time, and weekdays to repeat on. "Pick a day and time" sets both while you add something.
+- **Just write it**: "return the rental tomorrow at 10" gets its day and time by itself. You see what Klar understood before you add it. In English.
+- **Heads-up**: a task with a time can warn you up to a day before, and remind you when you have to leave.
+- **Coming up**: a month with a dot on the days that have something. Tap a day to see it or to add to it.
 - **Reminders** with a time come back until you tap Done, Snooze or Not today. The morning tells you everything planned for the day, and tasks without a time get one reminder when their part of the day starts.
 - **Calendar**: shows events from Google Calendar and other calendars on the phone, if you turn it on. It only reads them. It reminds you to get ready, and to leave if you set how long you travel.
 - **Add from anywhere**: share a text or link to Klar, or use its button in the quick settings.

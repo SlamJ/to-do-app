@@ -21,13 +21,22 @@ class Reminder : BroadcastReceiver() {
 
     private fun show(c: Context, n: Nudge) {
         val b = Notification.Builder(c, channel(c)).setSmallIcon(R.drawable.ic_note).setColor(c.getColor(R.color.ground)).setAutoCancel(false).setCategory(Notification.CATEGORY_REMINDER)
+        val notes = c.getSystemService(NotificationManager::class.java)
         fun open(id: Long) = PendingIntent.getActivity(c, id.toInt(), MainActivity.focus(c, id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val number = when (n) {
             is Nudge.One -> {
                 val t = n.task
-                b.setContentTitle(t.title).setContentText(t.step?.let { "Start with: ${it.text}" } ?: "It's time for this one.").setContentIntent(open(t.id))
+                b.setContentTitle(t.title).setContentText(t.step?.let { "Start with: ${it.text}" } ?: if (t.travel > 0) "Time to go. It's at ${clockText(t.time)}." else "It's time for this one.").setContentIntent(open(t.id))
                 listOf("Done" to DONE, "Snooze $SNOOZED min" to SNOOZE, "Not today" to NOT_TODAY).forEach { (name, what) -> b.addAction(Notification.Action.Builder(null, name, send(c, what, t.id)).build()) }
-                noteOf(t.id)
+                notes.cancel(EARLY, noteOf(t.id)); noteOf(t.id)
+            }
+            is Nudge.Soon -> {
+                val t = n.task; val tomorrow = t.day != today()
+                b.setContentTitle("${t.title} ${if (tomorrow) "tomorrow " else ""}at ${clockText(t.time)}").setAutoCancel(true).setContentIntent(open(t.id))
+                    .setContentText(if (tomorrow) "Anything to get ready today?" else if (t.travel > 0) "Leave in ${lengthText(n.left)}. Time to get ready." else "It's in ${lengthText(n.left)}. Time to get ready.")
+                    .addAction(Notification.Action.Builder(null, "Done", send(c, DONE, t.id)).build())
+                // Apart from its reminder, because this one may come on the day before.
+                notes.notify(EARLY, noteOf(t.id), b.build()); return
             }
             is Nudge.Start -> {
                 val first = n.tasks.firstOrNull(); val morning = n.part == Part.MORNING
@@ -52,13 +61,13 @@ class Reminder : BroadcastReceiver() {
             }
             is Nudge.Time -> { b.setContentTitle("${n.minutes} minutes are over").setContentText("Well done for starting. Go on, or take a break?").setAutoCancel(true).setContentIntent(open(n.task?.id ?: 0)); 2 }
         }
-        c.getSystemService(NotificationManager::class.java).notify(number, b.build())
+        notes.notify(number, b.build())
     }
 
     companion object {
         const val SNOOZED = 30
         private const val ASK = "com.slamj.klar.REMIND"; private const val DONE = "com.slamj.klar.DONE"; private const val SNOOZE = "com.slamj.klar.SNOOZE"; private const val NOT_TODAY = "com.slamj.klar.NOT_TODAY"
-        private const val FIRST = 100
+        private const val FIRST = 100; private const val EARLY = "early"
         private fun noteOf(id: Long) = FIRST + id.toInt()
         private fun send(c: Context, what: String, id: Long) = PendingIntent.getBroadcast(c, id.toInt(), Intent(c, Reminder::class.java).setAction(what).putExtra("task", id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         private fun channel(c: Context) = "reminders".also { c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(it, "Reminders", NotificationManager.IMPORTANCE_HIGH)) }
@@ -68,9 +77,9 @@ class Reminder : BroadcastReceiver() {
             val alarms = c.getSystemService(AlarmManager::class.java); val ask = send(c, ASK, 0); val at = d.nextAlarm(ZonedDateTime.now(), Agenda.near)
             if (at == null) alarms.cancel(ask) else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, ask)
             val notes = c.getSystemService(NotificationManager::class.java); val today = today()
-            notes.activeNotifications.filter { it.id >= FIRST }.forEach { n -> if (d.task((n.id - FIRST).toLong())?.let { it.open && it.day == today } != true) notes.cancel(n.id) }
+            notes.activeNotifications.filter { it.id >= FIRST }.forEach { n -> if (d.task((n.id - FIRST).toLong())?.let { if (n.tag == EARLY) it.early(java.time.ZoneId.systemDefault()) == it.told else it.open && it.day == today } != true) notes.cancel(n.tag, n.id) }
         }
-        fun clear(c: Context, id: Long) = c.getSystemService(NotificationManager::class.java).cancel(noteOf(id))
+        fun clear(c: Context, id: Long) = c.getSystemService(NotificationManager::class.java).run { cancel(noteOf(id)); cancel(EARLY, noteOf(id)) }
         /** With the app open, only what still waits for an answer stays. */
         fun opened(c: Context) = c.getSystemService(NotificationManager::class.java).run { cancel(1); cancel(2); cancel(3) }
         fun allowed(c: Context) = c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
