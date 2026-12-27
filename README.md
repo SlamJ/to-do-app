@@ -1,0 +1,37 @@
+# Klar
+
+An Android to-do app that shows what counts now and keeps the rest out of sight. Klar is Swedish for done. There is no account and no server.
+
+- **Today** shows this part of the day, and what is still open from earlier. The rest of the day is one line. With more than five tasks it helps you choose.
+- **Small steps**: "Help me break it down" asks for one step at a time, starting with a tiny one. Finished steps are kept, to use again.
+- **Just one thing**: one step on the whole screen, with a timer you can see. "I'm stuck" makes the step smaller.
+- **Schedule**: a day, a part of the day or a time, and weekdays to repeat on.
+- **Reminders** with a time come back until you tap Done, Snooze or Not today. The morning tells you everything planned for the day, and tasks without a time get one reminder when their part of the day starts.
+- **Calendar**: shows events from Google Calendar and other calendars on the phone, if you turn it on. It only reads them.
+- **Add** takes a whole brain dump, typed or spoken: each line is a task. **Later** keeps what has no day yet.
+- **No guilt**: what is left from before asks once: today, tomorrow or let it go? There are no streaks.
+- **Backup**: one file, for example in Google Drive, that the app updates after every change.
+
+The rules are in `Model.kt`.
+
+## Install
+
+Download `klar.apk` from the newest release on GitHub and open it. It needs Android 13 or newer.
+
+The app can tell you about new versions: Settings, Updates, Turn on. The repository is private, so this needs a fine-grained GitHub key that can only read the Contents of this repository. Nothing is downloaded before you agree, and Android asks once more before it installs.
+
+## Build
+
+Needs Linux with podman.
+
+```
+tools/gradle.sh testDebugUnitTest
+tools/build-apk.sh      # makes dist/klar.apk
+tools/emulator.sh       # starts a test phone, needs /dev/kvm
+```
+
+**Back up `klar.keystore` and `keystore.properties`.** The first build creates them and git ignores them. Android only installs an update signed with the same key.
+
+## Release
+
+Commit first: the version is 1.0. and the number of commits. The tag must be `v1.0.<number>`, with one APK attached.

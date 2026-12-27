@@ -1,0 +1,116 @@
+package com.slamj.klar
+
+import android.text.format.DateFormat
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
+
+private val next = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () -> Unit) {
+    val change = { f: (Task) -> Task -> store.change { edit(t.id, f) } }
+    var title by rememberSaveable { mutableStateOf(t.title) }; var dayPick by rememberSaveable { mutableStateOf(false) }; var timePick by rememberSaveable { mutableStateOf(false) }; var helping by rememberSaveable { mutableStateOf(false) }
+    val gap = Arrangement.spacedBy(8.dp)
+    SubPage("Task", back, { IconButton(delete) { Icon(Icons.Rounded.DeleteOutline, "Delete") } }, { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { BigButton("Save", onClick = back) } }) {
+        OutlinedTextField(title, { title = it; if (it.isNotBlank()) change { t -> t.copy(title = title.trim()) } }, Modifier.fillMaxWidth(), label = { Text("What") }, textStyle = type.titleMedium, keyboardOptions = sentences)
+
+        Heading("Small steps")
+        t.steps.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { StepRow(s) { store.change { tick(t.id, i, today) } } }
+            IconButton({ change { it.copy(steps = it.steps.filterIndexed { n, _ -> n != i }) } }) { Icon(Icons.Rounded.Close, "Remove ${s.text}") }
+        } }
+        val old = store.data.recipes.firstOrNull { it.title.equals(t.title, true) }
+        if (t.steps.isEmpty()) {
+            Text("Big tasks are easier to start when the first step is tiny.", color = muted)
+            Button({ helping = true }) { Text("Help me break it down") }
+            if (old != null) FilledTonalButton({ change { it.copy(steps = old.steps.map { s -> Step(s) }) } }) { Text("Use the ${old.steps.size} steps from last time") }
+            else if (store.data.recipes.isNotEmpty()) { var all by remember { mutableStateOf(false) }
+                TextButton({ all = !all }) { Text("Use steps from another task") }
+                if (all) FlowRow(horizontalArrangement = gap) { store.data.recipes.forEach { r -> AssistChip({ change { it.copy(steps = r.steps.map { s -> Step(s) }) } }, { Text("${r.title} (${r.steps.size})") }) } }
+            }
+        } else AddStep("Add a step") { s -> change { it.copy(steps = it.steps + Step(s)) } }
+
+        Heading("Which day")
+        FlowRow(horizontalArrangement = gap) {
+            Chip("Today", t.day == today) { change { it.copy(day = today, quiet = 0) } }
+            Chip("Tomorrow", t.day == today + 1) { change { it.copy(day = today + 1, quiet = 0) } }
+            val other = t.day != null && t.day != today && t.day != today + 1
+            Chip(if (other) dayText(t.day!!, today) else "Pick a day", other) { dayPick = true }
+            Chip("No day yet", t.day == null) { change { it.copy(day = null, days = 0) } }
+        }
+        if (t.day != null) {
+            Heading("When")
+            FlowRow(horizontalArrangement = gap) { Part.entries.forEach { p -> Chip(p.label, t.time < 0 && t.part == p) { change { it.copy(part = p, time = -1) } } } }
+            FlowRow(horizontalArrangement = gap) {
+                Chip(if (t.time < 0) "Remind me at a time" else "Reminder at ${clockText(t.time)}", t.time >= 0) { timePick = true }
+                if (t.time >= 0) TextButton({ change { it.copy(time = -1, part = partOf(it.time)) } }) { Text("Remove") }
+            }
+            if (t.time >= 0) Text("It comes back every ${store.data.every} minutes until you answer.", color = muted)
+            Heading("Repeat")
+            fun days(new: Int) = change { it.copy(days = new, day = if (new != 0 && !repeatsOn(new, it.day!!)) nextDay(new, today) else it.day) }
+            FlowRow(horizontalArrangement = gap) {
+                Chip("Every day", t.days == EVERY_DAY) { days(if (t.days == EVERY_DAY) 0 else EVERY_DAY) }
+                DayOfWeek.entries.forEach { w -> val bit = 1 shl (w.value - 1); Chip(w.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), t.days != EVERY_DAY && t.days and bit != 0) { days(if (t.days == EVERY_DAY) bit else t.days xor bit) } }
+            }
+        }
+    }
+    if (helping) Helper(t.title, { helping = false }) { steps -> store.change { edit(t.id) { it.copy(steps = it.steps + steps.map { s -> Step(s) }) }.let { it.remember(it.task(t.id)!!) } }; helping = false }
+    if (dayPick) {
+        val state = rememberDatePickerState((t.day ?: today) * 86_400_000L, selectableDates = object : SelectableDates { override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / 86_400_000L >= today })
+        DatePickerDialog({ dayPick = false }, { TextButton({ state.selectedDateMillis?.let { ms -> change { it.copy(day = ms / 86_400_000L, quiet = 0) } }; dayPick = false }) { Text("OK") } }, dismissButton = { TextButton({ dayPick = false }) { Text("Cancel") } }) { DatePicker(state) }
+    }
+    if (timePick) TimeDialog(if (t.time >= 0) t.time else (minute() / 60 + 1).coerceAtMost(23) * 60, { timePick = false }) { m ->
+        // A time that is already over would ring at once.
+        val over = t.day == today && m <= minute()
+        change { it.copy(time = m, quiet = if (over) System.currentTimeMillis() + store.data.every * 60_000L else 0) }; timePick = false
+    }
+}
+
+@Composable
+private fun Chip(text: String, on: Boolean, onClick: () -> Unit) = FilterChip(on, onClick, { Text(text) }, leadingIcon = if (on) { { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) } } else null)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimeDialog(start: Int, close: () -> Unit, pick: (Int) -> Unit) {
+    val state = rememberTimePickerState(start / 60, start % 60, DateFormat.is24HourFormat(LocalContext.current))
+    AlertDialog(close, text = { TimePicker(state) }, confirmButton = { TextButton({ pick(state.hour * 60 + state.minute) }) { Text("OK") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
+}
+
+@Composable
+private fun AddStep(label: String, add: (String) -> Unit) {
+    var s by rememberSaveable { mutableStateOf("") }; val done = { if (s.isNotBlank()) { add(s.trim()); s = "" } }
+    OutlinedTextField(s, { s = it }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, keyboardOptions = next, keyboardActions = KeyboardActions { done() },
+        trailingIcon = { IconButton(done, enabled = s.isNotBlank()) { Icon(Icons.Rounded.Add, "Add this step") } })
+}
+
+/** Asks for one step at a time, so there is never a whole plan to make. */
+@Composable
+private fun Helper(title: String, close: () -> Unit, finish: (List<String>) -> Unit) {
+    var steps by rememberSaveable { mutableStateOf(listOf<String>()) }; var s by rememberSaveable { mutableStateOf("") }; val focus = remember { FocusRequester() }
+    val all = if (s.isBlank()) steps else steps + s.trim(); val more = { if (s.isNotBlank()) { steps = all; s = "" } }
+    AlertDialog(close, title = { Text(title) }, text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        steps.takeLast(4).forEachIndexed { i, it -> Text("${maxOf(0, steps.size - 4) + i + 1}. $it", color = muted) }
+        Text(when (steps.size) { 0 -> "What is the very first tiny step? Something that takes two minutes, like opening the laptop."; 1 -> "Good. And then?"; 2 -> "What comes after that?"; else -> "Anything else? Or is that enough to be done?" }, style = type.bodyLarge)
+        OutlinedTextField(s, { s = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, keyboardOptions = next, keyboardActions = KeyboardActions { more() })
+        FilledTonalButton(more, enabled = s.isNotBlank()) { Text("Next step") }
+    } }, confirmButton = { Button({ finish(all) }, enabled = all.isNotEmpty()) { Text("That's enough") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+}

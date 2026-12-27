@@ -1,0 +1,175 @@
+package com.slamj.klar
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+enum class Part(val label: String) { ANY("Any time"), MORNING("Morning"), AFTERNOON("Afternoon"), EVENING("Evening") }
+fun partOf(minute: Int) = if (minute < 12 * 60) Part.MORNING else if (minute < 17 * 60) Part.AFTERNOON else Part.EVENING
+
+data class Step(val text: String, val done: Boolean = false)
+
+/**
+ * [day] is an epoch day, or null when it has no day yet. [time] is minutes after midnight, or -1.
+ * [days] has a bit for each weekday it repeats on, Monday first. [quiet]: no reminder before this moment.
+ * [done] is the day you finished it. [next] is the repeat that was made at that moment.
+ */
+data class Task(
+    val id: Long, val title: String, val steps: List<Step> = emptyList(), val day: Long? = null, val part: Part = Part.ANY, val time: Int = -1,
+    val days: Int = 0, val quiet: Long = 0, val done: Long? = null, val next: Long = 0,
+) {
+    val open get() = done == null
+    val step get() = steps.firstOrNull { !it.done }
+    val slot get() = if (time >= 0) partOf(time) else part
+}
+
+/** Steps you once made, to use again. */
+data class Recipe(val title: String, val steps: List<String>)
+/** Something in the calendar. [time] is -1 when it takes the whole day. */
+data class Event(val title: String, val day: Long, val time: Int)
+data class Timer(val task: Long, val end: Long, val minutes: Int)
+
+/** [starts]: when the morning, afternoon and evening reminders come. [every]: minutes until a reminder comes back. */
+data class Data(
+    val tasks: List<Task> = emptyList(), val recipes: List<Recipe> = emptyList(), val last: Long = 0,
+    val partsOn: Boolean = true, val starts: List<Int> = listOf(9 * 60, 13 * 60, 18 * 60), val lastPart: Long = 0, val every: Int = 15, val timer: Timer? = null, val calendar: Boolean = false,
+)
+
+const val EVERY_DAY = 127
+fun repeatsOn(days: Int, day: Long) = days shr (LocalDate.ofEpochDay(day).dayOfWeek.value - 1) and 1 == 1
+/** The first day from [from] on that it repeats on. */
+fun nextDay(days: Int, from: Long): Long = if (days and EVERY_DAY == 0) from else (from..from + 6).first { repeatsOn(days, it) }
+
+fun Data.task(id: Long) = tasks.firstOrNull { it.id == id }
+fun Data.edit(id: Long, f: (Task) -> Task) = copy(tasks = tasks.map { if (it.id == id) f(it) else it })
+
+/** One task for each line. */
+fun Data.add(text: String, day: Long?, part: Part = Part.ANY): Data {
+    val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    return copy(tasks = tasks + lines.mapIndexed { i, s -> Task(last + 1 + i, s, day = day, part = part) }, last = last + lines.size)
+}
+
+fun Data.finish(id: Long, today: Long): Data {
+    val t = task(id)?.takeIf { it.open } ?: return this
+    val again = if (t.days == 0) null else t.copy(id = last + 1, day = nextDay(t.days, maxOf(today, t.day ?: today) + 1), steps = t.steps.map { it.copy(done = false) }, quiet = 0)
+    val d = edit(id) { it.copy(done = today, steps = it.steps.map { s -> s.copy(done = true) }, next = again?.id ?: 0) }.remember(t)
+    return d.copy(tasks = d.tasks + listOfNotNull(again), last = again?.id ?: last, timer = timer?.takeIf { it.task != id })
+}
+
+/** Takes the tick away again, and with it the repeat that the tick made. */
+fun Data.reopen(id: Long): Data {
+    val t = task(id)?.takeIf { !it.open } ?: return this
+    return edit(id) { it.copy(done = null, next = 0) }.let { d -> d.copy(tasks = d.tasks.filter { t.next == 0L || it.id != t.next }) }
+}
+
+/** The last tick finishes the task. */
+fun Data.tick(id: Long, step: Int, today: Long): Data {
+    val t = task(id) ?: return this
+    val d = reopen(id).edit(id) { it.copy(steps = it.steps.mapIndexed { i, s -> if (i == step) s.copy(done = !s.done) else s }) }
+    return if (t.open && d.task(id)!!.step == null) d.finish(id, today) else d
+}
+
+private fun Data.again(id: Long, from: Long) = edit(id) { it.copy(day = nextDay(it.days, from), steps = it.steps.map { s -> s.copy(done = false) }, quiet = 0) }
+/** Not today: tomorrow, or the next day it repeats on. */
+fun Data.notToday(id: Long, today: Long): Data {
+    val t = task(id) ?: return this
+    return if (t.days == 0) move(id, today + 1) else again(id, today + 1)
+}
+/** Gone, or for a repeating one: only this time. */
+fun Data.letGo(id: Long, today: Long): Data {
+    val t = task(id) ?: return this
+    return if (t.days == 0) remove(id) else again(id, if (t.day == null || t.day < today) today else t.day + 1)
+}
+fun Data.move(id: Long, day: Long?) = edit(id) { it.copy(day = day, quiet = 0) }
+fun Data.remove(id: Long) = copy(tasks = tasks.filter { it.id != id }, timer = timer?.takeIf { it.task != id })
+fun Data.putBack(t: Task) = copy(tasks = if (task(t.id) == null) tasks + t else tasks.map { if (it.id == t.id) t else it })
+
+private const val MANY = 60
+fun Data.remember(t: Task) = if (t.steps.size < 2) this else copy(recipes = (listOf(Recipe(t.title, t.steps.map { it.text })) + recipes.filter { !it.title.equals(t.title, true) }).take(MANY))
+
+/** A new day: what repeats today moves to today by itself. What doesn't waits for your answer. */
+fun Data.tidy(today: Long): Data {
+    val late = tasks.filter { it.open && it.day != null && it.day < today && it.days != 0 && repeatsOn(it.days, today) }
+    val d = late.fold(this) { d, t -> d.again(t.id, today) }
+    return d.copy(tasks = d.tasks.filter { it.done == null || it.done > today - 90 })
+}
+
+fun Data.left(today: Long) = tasks.filter { it.open && it.day != null && it.day < today }
+fun Data.today(today: Long) = tasks.filter { it.open && it.day == today }.sortedWith(compareBy({ it.slot }, { if (it.time < 0) 1440 else it.time }))
+/** What counts now. A reminder that has come goes first, then this part of the day, then what is still open from earlier. */
+fun Data.now(today: Long, minute: Int): List<Task> {
+    val part = partOf(minute)
+    return today(today).filter { it.slot <= part }.sortedBy { if (it.time in 0..minute) 0 else if (it.slot == part) 1 else 2 }
+}
+fun Data.laterToday(today: Long, minute: Int) = today(today).filter { it.slot > partOf(minute) }
+
+// Reminders
+
+fun moment(day: Long, minute: Int, zone: ZoneId) = LocalDate.ofEpochDay(day).atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli()
+private fun dayOf(at: Long, zone: ZoneId) = Instant.ofEpochMilli(at).atZone(zone).toLocalDate().toEpochDay()
+private fun Task.due(zone: ZoneId): Long? = if (!open || day == null || time < 0) null else maxOf(moment(day, time, zone), quiet).takeIf { dayOf(it, zone) == day }
+
+/** When the phone has to wake up next, or null. */
+fun Data.nextAlarm(now: ZonedDateTime): Long? {
+    val ms = now.toInstant().toEpochMilli(); val zone = now.zone; val today = now.toLocalDate().toEpochDay()
+    val timed = tasks.mapNotNull { t -> t.due(zone)?.takeIf { t.day!! >= today } }
+    val parts = if (!partsOn) emptyList() else tasks.filter { it.open && it.day != null }.flatMap { t ->
+        val own = if (t.time < 0 && t.day!! >= today) moment(t.day, starts[maxOf(0, t.part.ordinal - 1)], zone) else null
+        // What stays open is asked about in the morning after.
+        listOfNotNull(own, if (t.day!! >= today) moment(t.day, starts[0], zone) else null, moment(maxOf(today, t.day!! + 1), starts[0], zone), moment(maxOf(today, t.day) + 1, starts[0], zone))
+    }.plus(if (calendar) listOf(moment(today, starts[0], zone), moment(today + 1, starts[0], zone)) else emptyList()).filter { it > ms }
+    return (timed + parts + listOfNotNull(timer?.end)).minOrNull()
+}
+
+sealed interface Nudge {
+    data class One(val task: Task) : Nudge
+    data class Start(val part: Part, val tasks: List<Task>, val left: Int, val events: List<Event> = emptyList()) : Nudge
+    data class Time(val task: Task?, val minutes: Int) : Nudge
+}
+
+private const val LATE = 45 * 60_000L
+
+/** What to say now, and what to remember about it. A task comes back every few minutes until you answer. */
+fun Data.nudge(now: ZonedDateTime, events: List<Event> = emptyList()): Pair<Data, List<Nudge>> {
+    val ms = now.toInstant().toEpochMilli(); val today = now.toLocalDate().toEpochDay(); var d = tidy(today); val say = mutableListOf<Nudge>()
+    d.tasks.filter { t -> t.day == today && t.due(now.zone).let { it != null && it <= ms } }.forEach { t -> say += Nudge.One(t); d = d.edit(t.id) { it.copy(quiet = ms + every * 60_000L) } }
+    if (partsOn) starts.indices.lastOrNull { i -> moment(today, starts[i], now.zone).let { it <= ms && it > lastPart && it > ms - LATE } }?.let { i ->
+        val part = Part.entries[i + 1]; // The morning tells about the whole day.
+        val mine = d.today(today).filter { i == 0 || it.time < 0 && it.part == part }; val dates = if (i == 0) events.filter { it.day == today } else emptyList(); val left = if (i == 0) d.left(today).size else 0
+        if (mine.isNotEmpty() || dates.isNotEmpty() || left > 0) say += Nudge.Start(part, mine, left, dates)
+        d = d.copy(lastPart = ms)
+    }
+    d.timer?.takeIf { it.end <= ms }?.let { say += Nudge.Time(d.task(it.task), it.minutes); d = d.copy(timer = null) }
+    return d to say
+}
+
+fun Data.snooze(id: Long, until: Long) = edit(id) { it.copy(quiet = until) }
+
+// The file
+
+private fun <T> JSONArray.each(f: (JSONObject) -> T) = (0 until length()).map { f(getJSONObject(it)) }
+
+fun Data.write(): String = JSONObject().put("app", "klar").put("last", last).put("partsOn", partsOn).put("starts", JSONArray(starts)).put("lastPart", lastPart).put("every", every).put("calendar", calendar)
+    .put("tasks", JSONArray(tasks.map { t ->
+        JSONObject().put("id", t.id).put("title", t.title).put("part", t.part.name).put("time", t.time).put("days", t.days).put("quiet", t.quiet).put("next", t.next)
+            .putOpt("day", t.day).putOpt("done", t.done).put("steps", JSONArray(t.steps.map { JSONObject().put("text", it.text).put("done", it.done) }))
+    }))
+    .put("recipes", JSONArray(recipes.map { JSONObject().put("title", it.title).put("steps", JSONArray(it.steps)) }))
+    .putOpt("timer", timer?.let { JSONObject().put("task", it.task).put("end", it.end).put("minutes", it.minutes) }).toString()
+
+fun read(text: String): Data {
+    val o = JSONObject(text); val new = Data()
+    require(o.getString("app") == "klar")
+    return Data(
+        o.getJSONArray("tasks").each { t ->
+            Task(t.getLong("id"), t.getString("title"), t.getJSONArray("steps").each { Step(it.getString("text"), it.getBoolean("done")) }, if (t.has("day")) t.getLong("day") else null,
+                Part.valueOf(t.getString("part")), t.getInt("time"), t.getInt("days"), t.getLong("quiet"), if (t.has("done")) t.getLong("done") else null, t.getLong("next"))
+        },
+        o.getJSONArray("recipes").each { r -> Recipe(r.getString("title"), r.getJSONArray("steps").let { s -> (0 until s.length()).map(s::getString) }) },
+        o.getLong("last"), o.optBoolean("partsOn", new.partsOn), o.getJSONArray("starts").let { s -> (0 until s.length()).map(s::getInt) }, o.optLong("lastPart"), o.optInt("every", new.every),
+        o.optJSONObject("timer")?.let { Timer(it.getLong("task"), it.getLong("end"), it.getInt("minutes")) }, o.optBoolean("calendar"),
+    )
+}

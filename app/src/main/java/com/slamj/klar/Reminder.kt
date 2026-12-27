@@ -1,0 +1,67 @@
+package com.slamj.klar
+
+import android.app.*
+import android.content.*
+import java.time.ZonedDateTime
+
+/** Wakes the phone only when there is something to say, for a moment. */
+class Reminder : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        val store = (c.applicationContext as KlarApp).store; val id = i.getLongExtra("task", 0); val today = today()
+        when (i.action) {
+            DONE -> store.change { finish(id, today) }
+            SNOOZE -> { store.change { snooze(id, System.currentTimeMillis() + SNOOZED * 60_000L) }; clear(c, id) }
+            NOT_TODAY -> store.change { notToday(id, today) }
+            ASK -> { var say = emptyList<Nudge>(); store.change { nudge(ZonedDateTime.now(), if (calendar) Agenda.read(c, today, 1) else emptyList()).let { say = it.second; it.first } }; say.forEach { show(c, it) } }
+        }
+        // Also after a restart, an update or a new time zone, which clear or shift alarms.
+        set(c, store.data)
+    }
+
+    private fun show(c: Context, n: Nudge) {
+        val b = Notification.Builder(c, channel(c)).setSmallIcon(R.drawable.ic_note).setColor(c.getColor(R.color.ground)).setAutoCancel(false).setCategory(Notification.CATEGORY_REMINDER)
+        fun open(id: Long) = PendingIntent.getActivity(c, id.toInt(), MainActivity.focus(c, id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val number = when (n) {
+            is Nudge.One -> {
+                val t = n.task
+                b.setContentTitle(t.title).setContentText(t.step?.let { "Start with: ${it.text}" } ?: "It's time for this one.").setContentIntent(open(t.id))
+                listOf("Done" to DONE, "Snooze $SNOOZED min" to SNOOZE, "Not today" to NOT_TODAY).forEach { (name, what) -> b.addAction(Notification.Action.Builder(null, name, send(c, what, t.id)).build()) }
+                noteOf(t.id)
+            }
+            is Nudge.Start -> {
+                val first = n.tasks.firstOrNull(); val morning = n.part == Part.MORNING
+                val title = listOfNotNull(if (first != null) things(n.tasks.size) else null, if (n.events.isNotEmpty()) "${n.events.size} in your calendar" else null)
+                val lines = n.events.map { listOfNotNull(if (it.time >= 0) clockText(it.time) else null, it.title).joinToString(" ") } + n.tasks.map { listOfNotNull(if (it.time >= 0) clockText(it.time) else null, it.title).joinToString(" ") } +
+                    listOfNotNull(if (n.left > 0) "${things(n.left)} left from before" else null)
+                b.setContentTitle(if (title.isEmpty()) "Good morning" else (if (morning) "Today: " else "${n.part.label}: ") + title.joinToString(", "))
+                    .setContentText(if (first != null) "Start with: ${first.step?.text ?: first.title}" else lines.first()).setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n"))).setAutoCancel(true)
+                    // The morning opens the day, later ones the first task.
+                    .setContentIntent(if (first != null && !morning) open(first.id) else PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                1
+            }
+            is Nudge.Time -> { b.setContentTitle("${n.minutes} minutes are over").setContentText("Well done for starting. Go on, or take a break?").setAutoCancel(true).setContentIntent(open(n.task?.id ?: 0)); 2 }
+        }
+        c.getSystemService(NotificationManager::class.java).notify(number, b.build())
+    }
+
+    companion object {
+        const val SNOOZED = 30
+        private const val ASK = "com.slamj.klar.REMIND"; private const val DONE = "com.slamj.klar.DONE"; private const val SNOOZE = "com.slamj.klar.SNOOZE"; private const val NOT_TODAY = "com.slamj.klar.NOT_TODAY"
+        private const val FIRST = 100
+        private fun noteOf(id: Long) = FIRST + id.toInt()
+        private fun send(c: Context, what: String, id: Long) = PendingIntent.getBroadcast(c, id.toInt(), Intent(c, Reminder::class.java).setAction(what).putExtra("task", id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        private fun channel(c: Context) = "reminders".also { c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(it, "Reminders", NotificationManager.IMPORTANCE_HIGH)) }
+
+        /** Sets the one alarm, and takes away notifications of tasks that are done or moved. */
+        fun set(c: Context, d: Data) {
+            val alarms = c.getSystemService(AlarmManager::class.java); val ask = send(c, ASK, 0); val at = d.nextAlarm(ZonedDateTime.now())
+            if (at == null) alarms.cancel(ask) else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, ask)
+            val notes = c.getSystemService(NotificationManager::class.java); val today = today()
+            notes.activeNotifications.filter { it.id >= FIRST }.forEach { n -> if (d.task((n.id - FIRST).toLong())?.let { it.open && it.day == today } != true) notes.cancel(n.id) }
+        }
+        fun clear(c: Context, id: Long) = c.getSystemService(NotificationManager::class.java).cancel(noteOf(id))
+        /** With the app open, only what still waits for an answer stays. */
+        fun opened(c: Context) = c.getSystemService(NotificationManager::class.java).run { cancel(1); cancel(2) }
+        fun allowed(c: Context) = c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    }
+}

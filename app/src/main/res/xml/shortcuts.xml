@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/add">
+        <intent android:action="com.slamj.klar.ADD" android:targetPackage="com.slamj.klar" android:targetClass="com.slamj.klar.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="focus" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/focus">
+        <intent android:action="com.slamj.klar.FOCUS" android:targetPackage="com.slamj.klar" android:targetClass="com.slamj.klar.MainActivity" />
+    </shortcut>
+</shortcuts>
