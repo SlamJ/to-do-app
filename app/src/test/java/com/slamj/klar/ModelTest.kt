@@ -141,4 +141,53 @@ class ModelTest {
         val d = Data(listOf(pill.copy(easy = true, guess = 5, spent = 6, before = 7, travel = 8, told = 9, steps = listOf(Step("a", true)), days = 3, quiet = 5, next = 2), Task(2, "å", done = monday)), listOf(Recipe("r", listOf("x", "y"))), 9, false, listOf(1, 2, 3), 4, 30, Timer(1, 7, 5), true, Work(1, 2, 3), 5, 6, 7, mapOf(8L to 9), 10)
         assertEquals(d, read(d.write())); assertEquals(Data(), read("""{"app":"klar","last":0,"starts":[540,780,1080],"tasks":[],"recipes":[]}"""))
     }
+
+    private val four = listOf(480, 720, 960, 1200)
+    private fun daily() = Data(partsOn = false, wind = -1)
+        .schedule(Task(0, "Pill"), four, EVERY_DAY, monday, at(7))
+
+    @Test fun fourIndependentRemindersRepeatAndSurviveBackup() {
+        var d = daily()
+        assertEquals(d, read(d.write()))
+        for (time in four) {
+            assertEquals(ms(time / 60), d.nextAlarm(at(time / 60)))
+            val (next, notes) = d.nudge(at(time / 60))
+            val task = (notes.single() as Nudge.One).task
+            assertEquals(time, task.time)
+            d = next.finish(task.id, monday)
+        }
+        assertEquals(4, d.tasks.count { it.done == monday })
+        assertEquals(four, d.today(monday + 1).map { it.time })
+        assertEquals(listOf(480), d.reopen(1).today(monday).map { it.time })
+        assertEquals(four.drop(1), d.reopen(1).today(monday + 1).map { it.time })
+    }
+
+    @Test fun snoozingOrSkippingOnlyAffectsOneTime() {
+        val d = daily().snooze(1, ms(12, 15))
+        assertEquals(ms(12), d.nextAlarm(at(10)))
+        assertEquals(720, (d.nudge(at(12)).second.single() as Nudge.One).task.time)
+        assertEquals(four.drop(1), d.notToday(1, monday).today(monday).map { it.time })
+    }
+
+    @Test fun changingTimesKeepsProgressAndSnoozes() {
+        val d = daily().finish(1, monday).snooze(2, ms(12, 30))
+        val changed = d.schedule(d.task(2)!!, listOf(480, 720, 990), EVERY_DAY, monday, at(10))
+        assertEquals(d.task(2), changed.task(2))
+        assertEquals(listOf(720, 990), changed.today(monday).map { it.time })
+        assertEquals(listOf(480), changed.today(monday + 1).map { it.time })
+        assertEquals(3, changed.scheduleOf(changed.task(2)!!).size)
+    }
+
+    @Test fun pastTimesStartOnTheNextSelectedDay() {
+        val d = one(pill).schedule(pill, four, 1, monday, at(13))
+        assertEquals(four.takeLast(2), d.today(monday).map { it.time })
+        assertEquals(four.take(2), d.today(monday + 7).map { it.time })
+        assertEquals(4, d.last)
+    }
+
+    @Test fun unansweredLastReminderStillSchedulesTomorrow() {
+        val d = daily().nudge(at(23, 55)).first
+        assertEquals(ms(8, day = monday + 1), d.nextAlarm(at(23, 56)))
+        assertEquals(480, (d.nudge(at(8, day = monday + 1)).second.single() as Nudge.One).task.time)
+    }
 }

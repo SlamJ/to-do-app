@@ -2,6 +2,8 @@ package com.slamj.klar
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -29,10 +31,22 @@ private val next = KeyboardOptions(capitalization = KeyboardCapitalization.Sente
 fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () -> Unit) {
     val change = { f: (Task) -> Task -> store.change { plan(t.id, ZonedDateTime.now(), f) } }
     var title by rememberSaveable { mutableStateOf(t.title) }; var dayPick by rememberSaveable { mutableStateOf(false) }; var timePick by rememberSaveable { mutableStateOf(false) }; var helping by rememberSaveable { mutableStateOf(false) }
+    var multiple by rememberSaveable { mutableStateOf(false) }
+    val linked = t.schedule != 0L && t.open
     val gap = Arrangement.spacedBy(8.dp)
-    SubPage("Task", back, { IconButton(delete) { Icon(Icons.Rounded.DeleteOutline, "Delete") } }, { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { BigButton("Save", onClick = back) } }) {
+    if (multiple) ScheduleDialog(t, store.data.scheduleOf(t), today, { multiple = false }) { times, mask, start ->
+        store.change { schedule(t, times, mask, start, ZonedDateTime.now()) }
+        multiple = false
+    }
+    SubPage(if (linked) "Task at ${clockText(t.time)}" else "Task", back, { IconButton(delete) { Icon(Icons.Rounded.DeleteOutline, "Delete") } }, { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { BigButton("Save", onClick = back) } }) {
         OutlinedTextField(title, { title = it; if (it.isNotBlank()) change { t -> t.copy(title = title.trim()) } }, Modifier.fillMaxWidth(), label = { Text("What") }, textStyle = type.titleMedium, keyboardOptions = sentences)
 
+        if (t.open) {
+            OutlinedButton({ multiple = true }) {
+                Text(if (linked) "Edit all reminder times" else "Multiple times a day")
+            }
+            if (linked) Text("Other edits and deletion apply only to ${clockText(t.time)}.", color = muted)
+        }
         Heading("Small steps")
         t.steps.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { StepRow(s) { store.change { tick(t.id, i, today) } } }
@@ -55,14 +69,18 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
             Chip("Tomorrow", t.day == today + 1) { change { it.copy(day = today + 1) } }
             val other = t.day != null && t.day != today && t.day != today + 1
             Chip(if (other) dayText(t.day!!, today) else "Pick a day", other) { dayPick = true }
-            Chip("No day yet", t.day == null) { change { it.copy(day = null, days = 0) } }
+            Chip("No day yet", t.day == null) { change { it.copy(day = null, days = 0, schedule = 0) } }
         }
         if (t.day != null) {
-            Heading("When")
-            FlowRow(horizontalArrangement = gap) { Part.entries.forEach { p -> Chip(p.label, t.time < 0 && t.part == p) { change { it.copy(part = p, time = -1) } } } }
-            FlowRow(horizontalArrangement = gap) {
-                Chip(if (t.time < 0) "Set a time" else "At ${clockText(t.time)}", t.time >= 0) { timePick = true }
-                if (t.time >= 0) TextButton({ change { it.copy(time = -1, part = partOf(it.time)) } }) { Text("Remove") }
+            if (linked) {
+                Text(store.data.scheduleOf(t).joinToString(" · ") { clockText(it.time) })
+            } else {
+                Heading("When")
+                FlowRow(horizontalArrangement = gap) { Part.entries.forEach { p -> Chip(p.label, t.time < 0 && t.part == p) { change { it.copy(part = p, time = -1) } } } }
+                FlowRow(horizontalArrangement = gap) {
+                    Chip(if (t.time < 0) "Set a time" else "At ${clockText(t.time)}", t.time >= 0) { timePick = true }
+                    if (t.time >= 0) TextButton({ change { it.copy(time = -1, part = partOf(it.time)) } }) { Text("Remove") }
+                }
             }
             if (t.time >= 0) {
                 Heading("Getting there")
@@ -73,11 +91,8 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
                 Text((if (t.before > 0) "Heads-up at ${clockText(Math.floorMod(early, 1440))}${if (early < 0) " the day before" else ""}. " else "") + (if (t.travel > 0) "Leave at ${clockText(t.go)}. " else "") +
                     "${if (t.travel > 0) "When you have to leave" else "At ${clockText(t.time)}"} Klar reminds you every ${store.data.every} minutes until you answer.", color = muted)
             }
-            Heading("Repeat")
-            fun days(new: Int) = change { it.copy(days = new, day = if (new != 0 && !repeatsOn(new, it.day!!)) nextDay(new, today) else it.day) }
-            FlowRow(horizontalArrangement = gap) {
-                Chip("Every day", t.days == EVERY_DAY) { days(if (t.days == EVERY_DAY) 0 else EVERY_DAY) }
-                DayOfWeek.entries.forEach { w -> val bit = 1 shl (w.value - 1); Chip(w.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), t.days != EVERY_DAY && t.days and bit != 0) { days(if (t.days == EVERY_DAY) bit else t.days xor bit) } }
+            if (!linked) RepeatDays(t.days) { new ->
+                change { it.copy(days = new, day = if (new != 0 && !repeatsOn(new, it.day!!)) nextDay(new, today) else it.day) }
             }
         }
         Heading("Time and energy")
@@ -132,4 +147,60 @@ private fun Helper(title: String, close: () -> Unit, finish: (List<String>) -> U
         FilledTonalButton(more, enabled = s.isNotBlank()) { Text("Next step") }
     } }, confirmButton = { Button({ finish(all) }, enabled = all.isNotEmpty()) { Text("That's enough") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun RepeatDays(days: Int, change: (Int) -> Unit) {
+    Heading("Repeat")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("Every day", days == EVERY_DAY) { change(if (days == EVERY_DAY) 0 else EVERY_DAY) }
+        DayOfWeek.entries.forEach { w ->
+            val bit = 1 shl (w.value - 1)
+            Chip(w.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), days != EVERY_DAY && days and bit != 0) {
+                change(if (days == EVERY_DAY) bit else days xor bit)
+            }
+        }
+    }
+}
+
+@Composable
+fun ScheduleDialog(t: Task, slots: List<Task>, today: Long, close: () -> Unit, save: (List<Int>, Int, Long) -> Unit) {
+    var times by rememberSaveable { mutableStateOf(slots.map { it.time }.filter { it >= 0 }) }
+    var days by rememberSaveable { mutableIntStateOf(if (t.schedule == 0L && t.days == 0) EVERY_DAY else t.days) }
+    var start by rememberSaveable { mutableLongStateOf(maxOf(today, slots.mapNotNull { it.day }.minOrNull() ?: today)) }
+    var date by rememberSaveable { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf<Int?>(null) }
+    var duplicate by rememberSaveable { mutableStateOf(false) }
+    val valid = times.size >= (if (t.schedule == 0L) 2 else 1)
+    AlertDialog(close, title = { Text("Multiple times a day") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(t.title, style = type.titleMedium)
+            if (t.schedule == 0L) TextButton({ date = true }) { Text("Start ${dayText(start, today)}") }
+            RepeatDays(days) { days = it }
+            if (days == 0) Text("No repeat", color = muted)
+            Heading("Reminder times (${times.size})")
+            times.forEach { time ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton({ picking = time }, Modifier.weight(1f)) { Text(clockText(time)) }
+                    IconButton({ times = times - time; duplicate = false }) {
+                        Icon(Icons.Rounded.Close, "Remove ${clockText(time)}")
+                    }
+                }
+            }
+            TextButton({ picking = -1 }) { Text("+ Add time") }
+            if (duplicate) Text("That time is already listed.", color = MaterialTheme.colorScheme.error)
+            Text(if (!valid) "Choose at least ${if (t.schedule == 0L) "two times" else "one time"}."
+                else "Check off each time separately." + if (days != 0 && start == today) " Past times start on the next repeat day." else "", color = muted)
+        }
+    }, confirmButton = { Button({ save(times, days, start) }, enabled = valid) { Text(if (t.id == 0L) "Add" else "Save") } },
+        dismissButton = { TextButton(close) { Text("Cancel") } })
+    if (date) DayDialog(start, today, { date = false }) { start = it; date = false }
+    picking?.let { old ->
+        TimeDialog(if (old >= 0) old else times.lastOrNull()?.let { (it + 60) % 1440 } ?: nextHour(), { picking = null }) { time ->
+            duplicate = time != old && time in times
+            if (!duplicate) times = ((times - old) + time).sorted()
+            picking = null
+        }
+    }
 }

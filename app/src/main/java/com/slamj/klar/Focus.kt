@@ -38,7 +38,7 @@ fun FocusScreen(store: Store, start: Long, today: Long, minute: Int, back: () ->
             val other = list.firstOrNull()
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                 Text(if (t == null) "Nothing to do right now" else "Done!", style = type.displaySmall)
-                if (t != null) Text(t.title, style = type.titleLarge, color = muted, textAlign = TextAlign.Center)
+                if (t != null) Text(t.timedTitle(), style = type.titleLarge, color = muted, textAlign = TextAlign.Center)
                 if (t != null && t.spent > 0) Text("It took you ${lengthText(minutes(t.spent))}." + if (t.guess > 0) " You guessed ${lengthText(t.guess)}." else "", color = muted, textAlign = TextAlign.Center)
                 Text(if (other == null) "You can stop here. Well done." else "Take a breath. Then, if you like:", style = type.bodyLarge)
                 if (other != null) Text(other.title, style = type.titleLarge, textAlign = TextAlign.Center)
@@ -47,8 +47,8 @@ fun FocusScreen(store: Store, start: Long, today: Long, minute: Int, back: () ->
             return@Column
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(20.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-            if (step != null) Text("${t.title} · step ${t.steps.count { it.done } + 1} of ${t.steps.size}", color = muted, style = type.titleMedium, textAlign = TextAlign.Center)
-            Text(step?.text ?: t.title, style = type.headlineLarge, textAlign = TextAlign.Center)
+            if (step != null) Text("${t.timedTitle()} · step ${t.steps.count { it.done } + 1} of ${t.steps.size}", color = muted, style = type.titleMedium, textAlign = TextAlign.Center)
+            Text(step?.text ?: t.timedTitle(), style = type.headlineLarge, textAlign = TextAlign.Center)
             val timer = d.timer?.takeIf { it.task == t.id }
             if (timer != null) { Ring(timer); TextButton({ store.change { rest(System.currentTimeMillis()).copy(timer = null) } }) { Text("Stop the timer") } }
             else {

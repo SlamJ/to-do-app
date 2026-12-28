@@ -56,6 +56,7 @@ val type @Composable get() = MaterialTheme.typography
 val sentences = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
 fun clockText(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
 fun dayText(day: Long, today: Long) = when (day) { today -> "Today"; today + 1 -> "Tomorrow"; else -> LocalDate.ofEpochDay(day).format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)) }
+fun Task.timedTitle() = if (schedule != 0L && time >= 0) "${clockText(time)} · $title" else title
 fun whenText(t: Task, today: Long) = listOfNotNull(if (t.days != 0) repeatText(t.days).replaceFirstChar { it.uppercase() } else dayText(t.day!!, today), if (t.time >= 0) "at ${clockText(t.time)}" else if (t.part != Part.ANY) "in the ${t.part.label.lowercase()}" else null).joinToString(" ")
 fun things(n: Int) = "$n ${if (n == 1) "thing" else "things"}"
 fun repeatText(days: Int) = when (days) { EVERY_DAY -> "every day"; 31 -> "on weekdays"; 96 -> "at weekends"; else -> "every " + java.time.DayOfWeek.entries.filter { days shr (it.value - 1) and 1 == 1 }.joinToString(", ") { it.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) } }
@@ -125,7 +126,13 @@ fun App(app: KlarApp, today: Long, minute: Int, visits: Int, ask: Ask?, asked: (
     if (page == "" && !adding) UpdatePopup(app.updates)
     // From another app you go back to where you were.
     val closed = { adding = false; shared = ""; if (leave) activity?.moveTaskToBack(true); leave = false }
-    if (adding) key(shared) { AddSheet(shared, tab == 0 && shared.isEmpty(), today, if (tab == 1 && shared.isEmpty() && !leave) chosen else null, closed) { new ->
+    if (adding) key(shared) { AddSheet(shared, tab == 0 && shared.isEmpty(), today, if (tab == 1 && shared.isEmpty() && !leave) chosen else null, closed, { task, times, days, start ->
+        store.change { schedule(task, times, days, start, ZonedDateTime.now()) }
+        val said = "${times.size} reminder times added"
+        if (leave) android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_SHORT).show()
+        else scope.launch { snack.showSnackbar(said) }
+        closed()
+    }) { new ->
         store.change { add(new, ZonedDateTime.now()) }
         val one = new.singleOrNull(); val id = store.data.last; val planned = new.any { it.day != null && (it.day != today || it.time >= 0) }
         val said = if (!planned && new.all { it.day == null }) "Kept for later" else if (!planned) "Added to today" else if (one != null) "Planned: ${whenText(one, today)}" else "${things(new.size)} added"
@@ -147,11 +154,11 @@ fun TaskRow(store: Store, t: Task, today: Long, open: () -> Unit) {
     fun buzz() = view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         Row(Modifier.clickable(onClickLabel = "Change", onClick = open).heightIn(min = 64.dp).padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(!t.open, { buzz(); store.change { if (t.open) finish(t.id, today) else reopen(t.id) } }, Modifier.semantics { contentDescription = t.title })
+            Checkbox(!t.open, { buzz(); store.change { if (t.open) finish(t.id, today) else reopen(t.id) } }, Modifier.semantics { contentDescription = t.timedTitle() })
             Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                 Text(t.title, Modifier.alpha(if (t.open) 1f else .6f), style = type.titleMedium, textDecoration = if (t.open) null else TextDecoration.LineThrough)
                 val about = listOfNotNull(if (t.time >= 0) clockText(t.time) else null, if (t.travel > 0 && t.time >= 0) "leave at ${clockText(t.go)}" else null, if (t.days != 0) repeatText(t.days) else null, if (t.steps.isNotEmpty() && t.open) "${t.steps.count { it.done }} of ${t.steps.size} steps" else null)
-                if (t.open && about.isNotEmpty()) Text(about.joinToString(" · "), color = muted, style = type.bodyMedium)
+                if ((t.open || t.schedule != 0L) && about.isNotEmpty()) Text(about.joinToString(" · "), color = muted, style = type.bodyMedium)
                 if (t.open && !steps) t.step?.let { Text("Next: ${it.text}", color = MaterialTheme.colorScheme.primary, style = type.bodyMedium) }
             }
             if (t.steps.isNotEmpty() && t.open) IconButton({ steps = !steps }) { Icon(if (steps) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (steps) "Hide steps" else "Show steps") }
@@ -260,12 +267,12 @@ private fun EveningScreen(store: Store, today: Long, minute: Int, back: () -> Un
     SubPage("The day is done", back, bottom = { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         BigButton(if (picked.isEmpty()) "Good night" else "That's my tomorrow") { store.change { picked.fold(this) { x, id -> x.move(id, today + 1) } }; back() }
     } }) {
-        if (done.isNotEmpty()) Tile { Text("You did this today", style = type.titleMedium); done.forEach { Text("✓  ${it.title}") } } else Text("Some days are like that. Tomorrow is a new one.", color = muted)
+        if (done.isNotEmpty()) Tile { Text("You did this today", style = type.titleMedium); done.forEach { Text("✓  ${it.timedTitle()}") } } else Text("Some days are like that. Tomorrow is a new one.", color = muted)
         if (planned.isNotEmpty()) { Heading("Already there tomorrow"); planned.forEach { Text(listOfNotNull(if (it.time >= 0) clockText(it.time) else null, it.title).joinToString("  ")) } }
         if (open.isNotEmpty()) {
             Heading("Up to three for tomorrow")
             open.forEach { t -> val on = t.id in picked; val can = on || picked.size < PLENTY; val tick = { picked = if (on) picked - t.id else picked + t.id }
-                Row(Modifier.fillMaxWidth().clickable(can, onClick = tick).alpha(if (can) 1f else .5f), verticalAlignment = Alignment.CenterVertically) { Checkbox(on, { tick() }, enabled = can); Text(t.title, style = type.bodyLarge) } }
+                Row(Modifier.fillMaxWidth().clickable(can, onClick = tick).alpha(if (can) 1f else .5f), verticalAlignment = Alignment.CenterVertically) { Checkbox(on, { tick() }, enabled = can); Text(t.timedTitle(), style = type.bodyLarge) } }
         }
     }
 }
@@ -278,7 +285,7 @@ private fun Choose(title: String, about: String, tasks: List<Task>, start: List<
     var picked by remember { mutableStateOf(start.map { it.id }.toSet()) }
     AlertDialog(close, title = { Text(title) }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
         Text(about, color = muted)
-        tasks.forEach { t -> val on = t.id in picked; Row(Modifier.fillMaxWidth().clickable { picked = if (on) picked - t.id else picked + t.id }, verticalAlignment = Alignment.CenterVertically) { Checkbox(on, { picked = if (on) picked - t.id else picked + t.id }); Text(t.title) } }
+        tasks.forEach { t -> val on = t.id in picked; Row(Modifier.fillMaxWidth().clickable { picked = if (on) picked - t.id else picked + t.id }, verticalAlignment = Alignment.CenterVertically) { Checkbox(on, { picked = if (on) picked - t.id else picked + t.id }); Text(t.timedTitle()) } }
     } }, confirmButton = { Button({ keep(picked) }, enabled = none || picked.isNotEmpty()) { Text(if (picked.isEmpty()) "Rest today" else "Keep these") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
 }
 
@@ -355,7 +362,8 @@ private fun LaterScreen(store: Store, today: Long, m: Modifier, go: (String, Lon
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddSheet(start: String, todayFirst: Boolean, today: Long, chosen: Long?, close: () -> Unit, add: (List<Task>) -> Unit) {
+private fun AddSheet(start: String, todayFirst: Boolean, today: Long, chosen: Long?, close: () -> Unit, schedule: (Task, List<Int>, Int, Long) -> Unit, add: (List<Task>) -> Unit) {
+    var multiple by rememberSaveable { mutableStateOf(false) }
     var dayPick by rememberSaveable { mutableStateOf(false) }; var timeFor by rememberSaveable { mutableStateOf<Long?>(null) }
     var text by rememberSaveable { mutableStateOf(start) }; val focus = remember { FocusRequester() }
     // What names its own day or time goes there. The buttons are for the rest.
@@ -363,7 +371,7 @@ private fun AddSheet(start: String, todayFirst: Boolean, today: Long, chosen: Lo
     val put = { day: Long?, time: Int -> add(lines.mapIndexed { i, s -> found[i] ?: Task(0, s, day = day, time = time) }) }
     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { text = listOf(text, it).filter { s -> s.isNotBlank() }.joinToString("\n") } }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).imePadding(), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).imePadding().verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
             Text("What's on your mind?", style = type.titleLarge)
             OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("Return the rental tomorrow at 10") }, minLines = 2, maxLines = 8, keyboardOptions = sentences,
                 trailingIcon = { IconButton({ runCatching { speak.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) } }) { Icon(Icons.Rounded.Mic, "Speak") } })
@@ -373,6 +381,7 @@ private fun AddSheet(start: String, todayFirst: Boolean, today: Long, chosen: Lo
                 if (clear.size > 4) Text("and ${clear.size - 4} more", color = muted)
                 TextButton({ literal = true }, contentPadding = PaddingValues(0.dp)) { Text("Keep it as I wrote it") }
             } else Text("Each line becomes its own task.", color = muted, style = type.bodyMedium)
+            if (lines.size == 1) OutlinedButton({ multiple = true }, Modifier.fillMaxWidth()) { Text("Multiple times a day") }
             if (all) BigButton("Add") { put(null, -1) } else {
             if (clear.isNotEmpty()) Text("And the rest?", color = muted)
             // A day chosen in the calendar only needs a time.
@@ -387,6 +396,10 @@ private fun AddSheet(start: String, todayFirst: Boolean, today: Long, chosen: Lo
         }
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    if (multiple && lines.size == 1) {
+        val task = found.single() ?: Task(0, lines.single(), day = chosen ?: today)
+        ScheduleDialog(task, listOf(task), today, { multiple = false }) { times, days, start -> schedule(task, times, days, start) }
+    }
     if (dayPick) DayDialog(today + 1, today, { dayPick = false }) { dayPick = false; timeFor = it }
     timeFor?.let { day -> TimeDialog(if (day == today) nextHour() else 10 * 60, { timeFor = null }, { put(day, -1) }) { put(day, it) } }
 }

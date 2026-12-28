@@ -26,7 +26,8 @@ class Reminder : BroadcastReceiver() {
         val number = when (n) {
             is Nudge.One -> {
                 val t = n.task
-                b.setContentTitle(t.title).setContentText(t.step?.let { "Start with: ${it.text}" } ?: if (t.travel > 0) "Time to go. It's at ${clockText(t.time)}." else "It's time for this one.").setContentIntent(open(t.id))
+                b.addExtras(android.os.Bundle().apply { putLong("due", moment(t.day!!, t.go, java.time.ZoneId.systemDefault())) })
+                b.setContentTitle(t.timedTitle()).setContentText(t.step?.let { "Start with: ${it.text}" } ?: if (t.travel > 0) "Time to go. It's at ${clockText(t.time)}." else "It's time for this one.").setContentIntent(open(t.id))
                 listOf("Done" to DONE, "Snooze $SNOOZED min" to SNOOZE, "Not today" to NOT_TODAY).forEach { (name, what) -> b.addAction(Notification.Action.Builder(null, name, send(c, what, t.id)).build()) }
                 notes.cancel(EARLY, noteOf(t.id)); noteOf(t.id)
             }
@@ -77,7 +78,16 @@ class Reminder : BroadcastReceiver() {
             val alarms = c.getSystemService(AlarmManager::class.java); val ask = send(c, ASK, 0); val at = d.nextAlarm(ZonedDateTime.now(), Agenda.near)
             if (at == null) alarms.cancel(ask) else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, ask)
             val notes = c.getSystemService(NotificationManager::class.java); val today = today()
-            notes.activeNotifications.filter { it.id >= FIRST }.forEach { n -> if (d.task((n.id - FIRST).toLong())?.let { if (n.tag == EARLY) it.early(java.time.ZoneId.systemDefault()) == it.told else it.open && it.day == today } != true) notes.cancel(n.tag, n.id) }
+            val zone = java.time.ZoneId.systemDefault()
+            notes.activeNotifications.filter { it.id >= FIRST }.forEach { n ->
+                val t = d.task((n.id - FIRST).toLong())
+                val keep = when {
+                    t == null || !t.open -> false
+                    n.tag == EARLY -> t.early(zone) == t.told
+                    else -> t.day == today && t.go >= 0 && n.notification.extras.getLong("due") == moment(today, t.go, zone)
+                }
+                if (!keep) notes.cancel(n.tag, n.id)
+            }
         }
         fun clear(c: Context, id: Long) = c.getSystemService(NotificationManager::class.java).run { cancel(noteOf(id)); cancel(EARLY, noteOf(id)) }
         /** With the app open, only what still waits for an answer stays. */

@@ -17,13 +17,14 @@ data class Step(val text: String, val done: Boolean = false)
  * [days] has a bit for each weekday it repeats on, Monday first. [quiet]: no reminder before this moment.
  * [easy]: fine for a day without energy. [guess] is how many minutes you think it takes, or 0. [spent] is how many milliseconds it took so far.
  * [before]: minutes that a heads-up comes before you have to go, or 0. [travel]: minutes on the way. [told]: the moment of the heads-up you already had.
+ * [schedule] links independently checkable times, or 0 for a standalone task.
  * [done] is the day you finished it. [next] is the repeat that was made at that moment.
  */
 data class Task(
     val id: Long, val title: String, val steps: List<Step> = emptyList(), val day: Long? = null, val part: Part = Part.ANY, val time: Int = -1,
     val days: Int = 0, val quiet: Long = 0, val done: Long? = null, val next: Long = 0,
     val easy: Boolean = false, val guess: Int = 0, val spent: Long = 0,
-    val before: Int = 0, val travel: Int = 0, val told: Long = 0,
+    val before: Int = 0, val travel: Int = 0, val told: Long = 0, val schedule: Long = 0,
 ) {
     val open get() = done == null
     val step get() = steps.firstOrNull { !it.done }
@@ -63,6 +64,33 @@ fun Data.add(text: String, day: Long?, part: Part = Part.ANY) = add(linesOf(text
 fun linesOf(text: String) = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
 /** Gives each its number. */
 fun Data.add(new: List<Task>, now: ZonedDateTime) = copy(tasks = tasks + new.mapIndexed { i, t -> fresh(t.copy(id = last + 1 + i), now) }, last = last + new.size)
+
+fun Data.scheduleOf(t: Task) = if (t.schedule == 0L) listOf(t) else
+    tasks.filter { it.open && it.schedule == t.schedule }.sortedBy { it.time }
+
+/** Keep unchanged times (including snoozes and tomorrow's repeats) when editing a schedule. */
+fun Data.schedule(t: Task, times: List<Int>, days: Int, start: Long, now: ZonedDateTime): Data {
+    require(times.isNotEmpty() && times.distinct().size == times.size && times.all { it in 0..1439 })
+    val today = now.toLocalDate().toEpochDay()
+    val group = if (t.schedule != 0L) t.schedule else if (t.id != 0L) t.id else last + 1
+    val existing = if (t.id == 0L) emptyList() else scheduleOf(t)
+    val unused = existing.filter { it.time !in times }.toMutableList()
+    var result = this
+    for (time in times.sorted()) {
+        val old = existing.find { it.time == time } ?: unused.removeFirstOrNull()
+        val base = old ?: t.copy(id = 0, quiet = 0, spent = 0, told = 0, steps = t.steps.map { it.copy(done = false) })
+        val first = if (t.schedule == 0L) maxOf(today, start) else maxOf(start, today, old?.day ?: start)
+        val passed = first == today && time <= now.hour * 60 + now.minute
+        val day = when {
+            old != null && old.time == time && old.days == days && (t.schedule != 0L || old.day == first) -> old.day
+            days == 0 -> first
+            else -> nextDay(days, if (passed) first + 1 else first)
+        }
+        val slot = base.copy(time = time, day = day, days = days, schedule = group)
+        result = if (old == null) result.add(listOf(slot), now) else result.plan(old.id, now) { slot }
+    }
+    return unused.fold(result) { data, removed -> data.remove(removed.id) }
+}
 
 fun Data.finish(id: Long, today: Long, now: Long = System.currentTimeMillis()): Data {
     if (work?.task == id) return rest(now).finish(id, today, now)
@@ -174,6 +202,10 @@ private fun Task.toTell(ms: Long, zone: ZoneId) = early(zone)?.takeIf { it != to
 fun Data.nextAlarm(now: ZonedDateTime, events: List<Event> = emptyList()): Long? {
     val ms = now.toInstant().toEpochMilli(); val zone = now.zone; val today = now.toLocalDate().toEpochDay()
     val timed = tasks.mapNotNull { t -> t.due(zone)?.takeIf { t.day!! >= today } } + tasks.mapNotNull { it.toTell(ms, zone) }
+    // An unanswered late reminder can snooze past midnight. Wake for the next repeat
+    // even when morning summaries are off and the app hasn't been opened.
+    val repeats = tasks.filter { it.open && it.days != 0 && it.day != null && it.day <= today && it.time >= 0 }
+        .map { moment(nextDay(it.days, maxOf(today, it.day!! + 1)), it.go, zone) }
     val parts = if (!partsOn) emptyList() else tasks.filter { it.open && it.day != null }.flatMap { t ->
         val own = if (t.time < 0 && t.day!! >= today) moment(t.day, starts[maxOf(0, t.part.ordinal - 1)], zone) else null
         // What stays open is asked about in the morning after.
@@ -181,7 +213,7 @@ fun Data.nextAlarm(now: ZonedDateTime, events: List<Event> = emptyList()): Long?
     }.plus(if (calendar) listOf(moment(today, starts[0], zone), moment(today + 1, starts[0], zone)) else emptyList()).filter { it > ms }
     val evening = if (wind < 0 || tasks.none { it.open || it.done == today }) emptyList() else listOf(moment(today, wind, zone), moment(today + 1, wind, zone))
     val dates = if (calendar) events.flatMap { e -> readyFor(e, zone).map { it.first } } else emptyList()
-    return (timed + parts + (evening + dates).filter { it > ms } + listOfNotNull(timer?.end)).minOrNull()
+    return (timed + repeats + parts + (evening + dates).filter { it > ms } + listOfNotNull(timer?.end)).minOrNull()
 }
 
 /** When to get ready for an event, and when to leave if there is a way to go. */
@@ -240,7 +272,7 @@ fun Data.write(): String = JSONObject().put("app", "klar").put("last", last).put
     .putOpt("work", work?.let { JSONObject().put("task", it.task).put("since", it.since).put("until", it.until) })
     .put("tasks", JSONArray(tasks.map { t ->
         JSONObject().put("id", t.id).put("title", t.title).put("part", t.part.name).put("time", t.time).put("days", t.days).put("quiet", t.quiet).put("next", t.next).put("easy", t.easy).put("guess", t.guess).put("spent", t.spent)
-            .put("before", t.before).put("travel", t.travel).put("told", t.told)
+            .put("before", t.before).put("travel", t.travel).put("told", t.told).put("schedule", t.schedule)
             .putOpt("day", t.day).putOpt("done", t.done).put("steps", JSONArray(t.steps.map { JSONObject().put("text", it.text).put("done", it.done) }))
     }))
     .put("recipes", JSONArray(recipes.map { JSONObject().put("title", it.title).put("steps", JSONArray(it.steps)) }))
@@ -253,7 +285,7 @@ fun read(text: String): Data {
         o.getJSONArray("tasks").each { t ->
             Task(t.getLong("id"), t.getString("title"), t.getJSONArray("steps").each { Step(it.getString("text"), it.getBoolean("done")) }, if (t.has("day")) t.getLong("day") else null,
                 Part.valueOf(t.getString("part")), t.getInt("time"), t.getInt("days"), t.getLong("quiet"), if (t.has("done")) t.getLong("done") else null, t.getLong("next"),
-                t.optBoolean("easy"), t.optInt("guess"), t.optLong("spent"), t.optInt("before"), t.optInt("travel"), t.optLong("told"))
+                t.optBoolean("easy"), t.optInt("guess"), t.optLong("spent"), t.optInt("before"), t.optInt("travel"), t.optLong("told"), t.optLong("schedule"))
         },
         o.getJSONArray("recipes").each { r -> Recipe(r.getString("title"), r.getJSONArray("steps").let { s -> (0 until s.length()).map(s::getString) }) },
         o.getLong("last"), o.optBoolean("partsOn", new.partsOn), o.getJSONArray("starts").let { s -> (0 until s.length()).map(s::getInt) }, o.optLong("lastPart"), o.optInt("every", new.every),

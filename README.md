@@ -6,6 +6,7 @@ An Android to-do app that shows what counts now and keeps the rest out of sight.
 - **Small steps**: "Help me break it down" asks for one step at a time, starting with a tiny one. Finished steps are kept, to use again.
 - **Just one thing**: one step on the whole screen, with a timer you can see. "I'm stuck" makes the step smaller.
 - **Schedule**: a day, a part of the day or a time, and weekdays to repeat on. "Pick a day and time" sets both while you add something.
+- **Multiple times a day** lets you choose several reminder times for one task. Check off, snooze or skip each time separately. Open any upcoming occurrence and tap "Edit all reminder times" to change the schedule.
 - **Just write it**: "return the rental tomorrow at 10" gets its day and time by itself. You see what Klar understood before you add it. In English.
 - **Heads-up**: a task with a time can warn you up to a day before, and remind you when you have to leave.
 - **Coming up**: a month with a dot on the days that have something. Tap a day to see it or to add to it.
