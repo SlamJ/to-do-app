@@ -12,6 +12,7 @@ An Android to-do app that shows what counts now and keeps the rest out of sight.
 - **Coming up**: a month with a dot on the days that have something. Tap a day to see it or to add to it.
 - **Reminders** with a time come back until you tap Done, Snooze or Not today. The morning tells you everything planned for the day, and tasks without a time get one reminder when their part of the day starts.
 - **Calendar**: shows events from Google Calendar and other calendars on the phone, if you turn it on. It only reads them. It reminds you to get ready, and to leave if you set how long you travel.
+- **Plants**: with the plant app [Spira](https://github.com/SlamJ/plant-app), what your plants need shows up as tasks. Ticking one off here ticks it there.
 - **Add from anywhere**: share a text or link to Klar, or use its button in the quick settings.
 - **Pick for me** chooses a task and starts five minutes. **Low energy** keeps what you can manage and moves the rest.
 - **Evening**: what you got done, and up to three things for tomorrow.

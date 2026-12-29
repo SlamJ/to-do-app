@@ -18,6 +18,7 @@ data class Step(val text: String, val done: Boolean = false)
  * [easy]: fine for a day without energy. [guess] is how many minutes you think it takes, or 0. [spent] is how many milliseconds it took so far.
  * [before]: minutes that a heads-up comes before you have to go, or 0. [travel]: minutes on the way. [told]: the moment of the heads-up you already had.
  * [schedule] links independently checkable times, or 0 for a standalone task.
+ * [plant] is set for a task from the plant app, and [from] is the due day it came with.
  * [done] is the day you finished it. [next] is the repeat that was made at that moment.
  */
 data class Task(
@@ -25,6 +26,7 @@ data class Task(
     val days: Int = 0, val quiet: Long = 0, val done: Long? = null, val next: Long = 0,
     val easy: Boolean = false, val guess: Int = 0, val spent: Long = 0,
     val before: Int = 0, val travel: Int = 0, val told: Long = 0, val schedule: Long = 0,
+    val plant: String = "", val from: Long = 0,
 ) {
     val open get() = done == null
     val step get() = steps.firstOrNull { !it.done }
@@ -272,7 +274,7 @@ fun Data.write(): String = JSONObject().put("app", "klar").put("last", last).put
     .putOpt("work", work?.let { JSONObject().put("task", it.task).put("since", it.since).put("until", it.until) })
     .put("tasks", JSONArray(tasks.map { t ->
         JSONObject().put("id", t.id).put("title", t.title).put("part", t.part.name).put("time", t.time).put("days", t.days).put("quiet", t.quiet).put("next", t.next).put("easy", t.easy).put("guess", t.guess).put("spent", t.spent)
-            .put("before", t.before).put("travel", t.travel).put("told", t.told).put("schedule", t.schedule)
+            .put("before", t.before).put("travel", t.travel).put("told", t.told).put("schedule", t.schedule).put("plant", t.plant).put("from", t.from)
             .putOpt("day", t.day).putOpt("done", t.done).put("steps", JSONArray(t.steps.map { JSONObject().put("text", it.text).put("done", it.done) }))
     }))
     .put("recipes", JSONArray(recipes.map { JSONObject().put("title", it.title).put("steps", JSONArray(it.steps)) }))
@@ -285,7 +287,7 @@ fun read(text: String): Data {
         o.getJSONArray("tasks").each { t ->
             Task(t.getLong("id"), t.getString("title"), t.getJSONArray("steps").each { Step(it.getString("text"), it.getBoolean("done")) }, if (t.has("day")) t.getLong("day") else null,
                 Part.valueOf(t.getString("part")), t.getInt("time"), t.getInt("days"), t.getLong("quiet"), if (t.has("done")) t.getLong("done") else null, t.getLong("next"),
-                t.optBoolean("easy"), t.optInt("guess"), t.optLong("spent"), t.optInt("before"), t.optInt("travel"), t.optLong("told"), t.optLong("schedule"))
+                t.optBoolean("easy"), t.optInt("guess"), t.optLong("spent"), t.optInt("before"), t.optInt("travel"), t.optLong("told"), t.optLong("schedule"), t.optString("plant"), t.optLong("from"))
         },
         o.getJSONArray("recipes").each { r -> Recipe(r.getString("title"), r.getJSONArray("steps").let { s -> (0 until s.length()).map(s::getString) }) },
         o.getLong("last"), o.optBoolean("partsOn", new.partsOn), o.getJSONArray("starts").let { s -> (0 until s.length()).map(s::getInt) }, o.optLong("lastPart"), o.optInt("every", new.every),

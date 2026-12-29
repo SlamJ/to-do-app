@@ -41,7 +41,8 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
     SubPage(if (linked) "Task at ${clockText(t.time)}" else "Task", back, { IconButton(delete) { Icon(Icons.Rounded.DeleteOutline, "Delete") } }, { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { BigButton("Save", onClick = back) } }) {
         OutlinedTextField(title, { title = it; if (it.isNotBlank()) change { t -> t.copy(title = title.trim()) } }, Modifier.fillMaxWidth(), label = { Text("What") }, textStyle = type.titleMedium, keyboardOptions = sentences)
 
-        if (t.open) {
+        if (t.plant.isNotEmpty()) Text("From Spira, your plant app. Ticking it here ticks it there too.", color = muted)
+        if (t.open && t.plant.isEmpty()) {
             OutlinedButton({ multiple = true }) {
                 Text(if (linked) "Edit all reminder times" else "Multiple times a day")
             }
@@ -91,7 +92,7 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
                 Text((if (t.before > 0) "Heads-up at ${clockText(Math.floorMod(early, 1440))}${if (early < 0) " the day before" else ""}. " else "") + (if (t.travel > 0) "Leave at ${clockText(t.go)}. " else "") +
                     "${if (t.travel > 0) "When you have to leave" else "At ${clockText(t.time)}"} Klar reminds you every ${store.data.every} minutes until you answer.", color = muted)
             }
-            if (!linked) RepeatDays(t.days) { new ->
+            if (!linked && t.plant.isEmpty()) RepeatDays(t.days) { new ->
                 change { it.copy(days = new, day = if (new != 0 && !repeatsOn(new, it.day!!)) nextDay(new, today) else it.day) }
             }
         }

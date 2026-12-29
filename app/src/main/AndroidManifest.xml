@@ -9,6 +9,10 @@
     <!-- Only for its own updates from GitHub. It asks before it downloads one. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- To show what your plants need, from the plant app Spira. -->
+    <queries>
+        <package android:name="com.slamj.spira" />
+    </queries>
     <application
         android:name=".KlarApp"
         android:allowBackup="true"
@@ -41,6 +45,9 @@
                 <action android:name="android.intent.action.PROVIDER_CHANGED" />
                 <data android:scheme="content" android:host="com.android.calendar" />
             </intent-filter>
+        </receiver>
+        <receiver android:name=".PlantsChanged" android:exported="true">
+            <intent-filter><action android:name="com.slamj.klar.PLANTS_CHANGED" /></intent-filter>
         </receiver>
         <receiver android:name=".InstallResult" android:exported="false" />
         <receiver android:name=".Reminder" android:exported="false">

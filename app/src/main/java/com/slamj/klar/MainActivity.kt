@@ -34,11 +34,22 @@ class Store(private val app: KlarApp) {
         return try { read(String(file.readFully())) } catch (e: Exception) { file.baseFile.copyTo(File(app.filesDir, "klar-unreadable.json"), true); Data() }
     }
     fun change(f: Data.() -> Data) {
-        val new = data.f(); if (new == data) return
+        val old = data
+        if (!save(old.f())) return
+        val say = reports(old, data)
+        if (say.isNotEmpty()) { say.forEach { (what, key) -> Plants.tell(app, what, key) }; plants() }
+    }
+    /** Puts back a backup. That is not something you ticked, so Spira hears nothing and has the last word. */
+    fun restore(from: Data) { save(from); plants() }
+    /** Reads again what the plants need. */
+    fun plants() { Plants.read(app)?.let { save(data.plants(it, today())) } }
+    private fun save(new: Data): Boolean {
+        if (new == data) return false
         val out = file.startWrite()
         try { out.write(new.write().toByteArray()); file.finishWrite(out) } catch (e: Exception) { file.failWrite(out); throw e }
         data = new
         Reminder.set(app, new); app.backup.soon()
+        return true
     }
 }
 
@@ -72,7 +83,7 @@ class MainActivity : ComponentActivity() {
         FOCUS -> ask = Ask.Focus(i.getLongExtra("task", 0)) } }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); look(intent) }
     private fun tick() { val now = today() to minute(); if (now.first != clock.first) app.store.change { tidy(now.first) }; clock = now }
-    override fun onStart() { super.onStart(); app.store.change { tidy(today()) }; tick(); visits++; app.updates.shown(); app.backup.opened(); Reminder.opened(this) }
+    override fun onStart() { super.onStart(); app.store.plants(); app.store.change { tidy(today()) }; tick(); visits++; app.updates.shown(); app.backup.opened(); Reminder.opened(this) }
     override fun onStop() { super.onStop(); app.updates.hidden() }
 
     override fun onCreate(savedInstanceState: Bundle?) {

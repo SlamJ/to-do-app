@@ -95,7 +95,7 @@ fun SettingsScreen(app: KlarApp, back: () -> Unit) {
     }
     if (picking >= 0) TimeDialog(if (picking == 3) d.wind else d.starts[picking], { picking = -1 }) { new -> store.change { if (picking == 3) copy(wind = new) else copy(starts = starts.mapIndexed { i, s -> if (i == picking) new else s }) }; picking = -1 }
     found?.let { f -> AlertDialog({ found = null }, title = { Text("Restore this backup?") }, text = { Text("It has ${f.tasks.count { it.open }} open tasks. They replace everything that is in the app now, which has ${d.tasks.count { it.open }}.") },
-        confirmButton = { TextButton({ store.change { f.tidy(today()) }; found = null }) { Text("Replace") } }, dismissButton = { TextButton({ found = null }) { Text("Cancel") } }) }
+        confirmButton = { TextButton({ store.restore(f.tidy(today())); found = null }) { Text("Replace") } }, dismissButton = { TextButton({ found = null }) { Text("Cancel") } }) }
 }
 
 /** Shows what is new and asks, before anything is downloaded. */

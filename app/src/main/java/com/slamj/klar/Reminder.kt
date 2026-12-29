@@ -12,8 +12,10 @@ class Reminder : BroadcastReceiver() {
             DONE -> store.change { finish(id, today) }
             SNOOZE -> { store.change { snooze(id, System.currentTimeMillis() + SNOOZED * 60_000L) }; clear(c, id) }
             NOT_TODAY -> store.change { notToday(id, today) }
-            ASK -> { var say = emptyList<Nudge>(); store.change { nudge(ZonedDateTime.now(), if (calendar) Agenda.read(c, today, 1) else emptyList()).let { say = it.second; it.first } }; say.forEach { show(c, it) } }
+            ASK -> { store.plants(); var say = emptyList<Nudge>(); store.change { nudge(ZonedDateTime.now(), if (calendar) Agenda.read(c, today, 1) else emptyList()).let { say = it.second; it.first } }; say.forEach { show(c, it) } }
         }
+        // After a restart or an update, so that new plant jobs are not missed.
+        if (i.action != ASK) store.plants()
         Agenda.refresh(c, store.data)
         // Also after a restart, an update or a new time zone, which clear or shift alarms.
         set(c, store.data)
