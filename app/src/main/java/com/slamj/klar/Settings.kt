@@ -30,7 +30,7 @@ fun SettingsScreen(app: KlarApp, back: () -> Unit) {
     var offered by remember { mutableStateOf<Uri?>(null) }
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) scope.launch {
         // A backup with tasks, chosen while there are none: offer to restore it instead of writing over it.
-        val there = if (d.tasks.isEmpty()) b.look(uri) else null
+        val there = if (app.held || d.tasks.none { it.plant.isEmpty() }) b.look(uri) else null
         // It is only used once you restore it, so it is never written over.
         if (there != null && there.tasks.isNotEmpty()) { offered = uri; found = there } else b.use(uri)
     } }

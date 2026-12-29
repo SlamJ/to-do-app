@@ -61,12 +61,13 @@ class KlarApp : Application() {
     lateinit var store: Store; lateinit var updates: Updates; lateinit var backup: Backup
     private val state by lazy { getSharedPreferences("state", MODE_PRIVATE) }
     /** After an unreadable file, nothing is written over the backup until you restore or choose a file. */
-    val held get() = state.getBoolean("hold", false)
-    fun hold(on: Boolean) = state.edit().putBoolean("hold", on).apply()
+    var held by mutableStateOf(false); private set
+    fun hold(on: Boolean) { held = on; state.edit().putBoolean("hold", on).apply() }
 
     override fun onCreate() {
         super.onCreate()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        held = state.getBoolean("hold", false)
         store = Store(this); backup = Backup(this, scope); updates = Updates(this, scope)
         Agenda.refresh(this, store.data); Reminder.set(this, store.data)
     }
