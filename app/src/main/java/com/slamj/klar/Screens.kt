@@ -191,6 +191,7 @@ private fun TodayScreen(app: KlarApp, today: Long, minute: Int, events: List<Eve
             Column(Modifier.weight(1f)) {
                 Text(LocalDate.ofEpochDay(today).format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)), Modifier.semantics { heading() }, style = type.headlineSmall)
                 Text(if (done.isEmpty()) "One thing at a time." else "${things(done.size)} done today", color = muted)
+                if (app.held) Text("Klar couldn't read your tasks. Your backup is left as it was: restore it under Settings.", color = MaterialTheme.colorScheme.error)
                 val planned = (now + later).sumOf { it.guess }; if (planned > 0) Text("About ${lengthText(planned)} planned", color = muted)
             }
             IconButton({ go("settings", 0) }) { Icon(Icons.Rounded.Settings, "Settings") }

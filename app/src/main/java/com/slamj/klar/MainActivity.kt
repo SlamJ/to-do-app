@@ -26,12 +26,14 @@ fun minute() = LocalTime.now().let { it.hour * 60 + it.minute }
 /** Everything the app knows, in one file on the phone. Used on the main thread only. */
 class Store(private val app: KlarApp) {
     private val file = AtomicFile(File(app.filesDir, "klar.json"))
+    /** The file was there but could not be read. Until you restore, the backup is left alone and plants are not read. */
+    var unreadable by mutableStateOf(false); private set
     var data by mutableStateOf(load()); private set
 
     /** A file it can't read is kept beside the new one, never thrown away. */
     private fun load(): Data {
         if (!file.baseFile.exists()) return Data()
-        return try { read(String(file.readFully())) } catch (e: Exception) { file.baseFile.copyTo(File(app.filesDir, "klar-unreadable.json"), true); Data() }
+        return try { read(String(file.readFully())) } catch (e: Exception) { file.baseFile.copyTo(File(app.filesDir, "klar-unreadable.json"), true); unreadable = true; app.hold(true); Data() }
     }
     fun change(f: Data.() -> Data) {
         val old = data
@@ -40,9 +42,11 @@ class Store(private val app: KlarApp) {
         if (say.isNotEmpty()) { say.forEach { (what, key) -> Plants.tell(app, what, key) }; plants() }
     }
     /** Puts back a backup. That is not something you ticked, so Spira hears nothing and has the last word. */
-    fun restore(from: Data) { save(from); plants() }
+    fun restore(from: Data) { unreadable = false; app.hold(false); save(from); plants() }
     /** Reads again what the plants need. */
-    fun plants() { Plants.read(app)?.let { save(data.plants(it, today())) } }
+    fun plants() { if (!unreadable) Plants.read(app)?.let { save(data.plants(it, today())) } }
+    /** The soil of a plant is still wet, so its water waits. */
+    fun stillWet(key: String) { Plants.tell(app, "wet", key); plants() }
     private fun save(new: Data): Boolean {
         if (new == data) return false
         val out = file.startWrite()
@@ -55,6 +59,11 @@ class Store(private val app: KlarApp) {
 
 class KlarApp : Application() {
     lateinit var store: Store; lateinit var updates: Updates; lateinit var backup: Backup
+    private val state by lazy { getSharedPreferences("state", MODE_PRIVATE) }
+    /** After an unreadable file, nothing is written over the backup until you restore or choose a file. */
+    val held get() = state.getBoolean("hold", false)
+    fun hold(on: Boolean) = state.edit().putBoolean("hold", on).apply()
+
     override fun onCreate() {
         super.onCreate()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)

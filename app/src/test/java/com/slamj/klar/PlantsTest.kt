@@ -28,6 +28,19 @@ class PlantsTest {
         val d = ticked.plants(listOf(job(today + 8, today)), today)
         assertEquals(today + 8, d.open().single().day); assertEquals(today, d.task(1)!!.done)
     }
+    @Test fun aTickStaysWhenTheNextRoundFallsOnTheSameDay() {
+        val d = Data().plants(listOf(job(today + 14)), today).finish(1, today).plants(listOf(job(today + 14, today)), today)
+        assertEquals(today, d.task(1)!!.done); assertEquals(today + 14, d.open().single().day)
+        assertEquals(d, d.plants(listOf(job(today + 14, today)), today))
+    }
+    @Test fun aTimeYouGaveStays() {
+        val timed = fresh.edit(1) { it.copy(time = 600) }.finish(1, today)
+        assertEquals(600, timed.plants(listOf(job(today + 8, today)), today).open().single().time)
+    }
+    @Test fun doneInSpiraStopsTheTimer() {
+        val d = fresh.start(1, 5, 0).plants(listOf(job(today + 8, today)), today)
+        assertNull(d.timer); assertNull(d.work)
+    }
     @Test fun takingTheTickBackRemovesTheNextOne() {
         val d = fresh.finish(1, today).plants(listOf(job(today + 8, today)), today)
         val back = d.reopen(1)

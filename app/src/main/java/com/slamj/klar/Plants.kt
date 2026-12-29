@@ -26,18 +26,19 @@ fun Data.plants(jobs: List<PlantJob>, today: Long): Data {
         val open = mine.filter { it.open }
         val due = job.due
         if (due == null) {
-            d = open.fold(d) { x, t -> x.edit(t.id) { it.copy(done = job.done ?: today) } }
+            d = open.fold(d) { x, t -> x.finish(t.id, today) }
             continue
         }
         if (due > today + AHEAD) {
-            d = open.fold(d) { x, t -> if (job.done == today && t.from < due && (t.day ?: today) <= today) x.edit(t.id) { it.copy(done = today) } else x.remove(t.id) }
+            d = open.fold(d) { x, t -> if (job.done == today && t.from < due && (t.day ?: today) <= today) x.finish(t.id, today) else x.remove(t.id) }
             continue
         }
         val day = maxOf(today, due)
         // The one that stays: from this due day, or else the newest.
         var keep = open.firstOrNull { it.from == due } ?: open.lastOrNull()
         val ticked = mine.lastOrNull { !it.open && it.from == due }
-        if (ticked != null && keep?.from != due) {
+        // A tick that Spira knows of has the same day there; then the next one just falls on the same day.
+        if (ticked != null && keep?.from != due && job.done != ticked.done) {
             // You took the tick back in Spira.
             d = d.edit(ticked.id) { it.copy(done = null, next = 0) }
             keep = ticked
@@ -46,7 +47,7 @@ fun Data.plants(jobs: List<PlantJob>, today: Long): Data {
         val t = keep?.let { d.task(it.id) }
         if (t != null && t.from != due && job.done == today && (t.day ?: today) <= today) {
             // Done in Spira: tick it here too, and start the next one.
-            d = d.edit(t.id) { it.copy(done = today, quiet = 0) }
+            d = d.finish(t.id, today)
         } else if (t != null) {
             d = d.edit(t.id) {
                 if (it.from != due) it.copy(title = job.title, from = due, day = day, quiet = 0)
@@ -55,7 +56,9 @@ fun Data.plants(jobs: List<PlantJob>, today: Long): Data {
             }
             continue
         }
-        d = d.copy(tasks = d.tasks + Task(d.last + 1, job.title, day = day, plant = job.key, from = due), last = d.last + 1)
+        // A time you gave it stays for the next round.
+        val old = d.tasks.lastOrNull { it.plant == job.key }
+        d = d.copy(tasks = d.tasks + Task(d.last + 1, job.title, day = day, part = old?.part ?: Part.ANY, time = old?.time ?: -1, plant = job.key, from = due), last = d.last + 1)
     }
     return d
 }

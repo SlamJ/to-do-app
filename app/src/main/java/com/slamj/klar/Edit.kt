@@ -39,9 +39,10 @@ fun EditScreen(store: Store, t: Task, today: Long, back: () -> Unit, delete: () 
         multiple = false
     }
     SubPage(if (linked) "Task at ${clockText(t.time)}" else "Task", back, { IconButton(delete) { Icon(Icons.Rounded.DeleteOutline, "Delete") } }, { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { BigButton("Save", onClick = back) } }) {
-        OutlinedTextField(title, { title = it; if (it.isNotBlank()) change { t -> t.copy(title = title.trim()) } }, Modifier.fillMaxWidth(), label = { Text("What") }, textStyle = type.titleMedium, keyboardOptions = sentences)
+        OutlinedTextField(title, { title = it; if (it.isNotBlank()) change { t -> t.copy(title = title.trim()) } }, Modifier.fillMaxWidth(), readOnly = t.plant.isNotEmpty(), label = { Text("What") }, textStyle = type.titleMedium, keyboardOptions = sentences)
 
         if (t.plant.isNotEmpty()) Text("From Spira, your plant app. Ticking it here ticks it there too.", color = muted)
+        if (t.open && t.plant.isNotEmpty() && t.title.startsWith("Water ") && t.from <= today + 1) OutlinedButton({ store.stillWet(t.plant); back() }) { Text("Soil still wet") }
         if (t.open && t.plant.isEmpty()) {
             OutlinedButton({ multiple = true }) {
                 Text(if (linked) "Edit all reminder times" else "Multiple times a day")

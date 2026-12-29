@@ -29,7 +29,7 @@ class Backup(private val app: KlarApp, private val scope: CoroutineScope) {
     fun opened() { if (file != null && kept.getBoolean("due", false)) soon(0) }
 
     private suspend fun write() {
-        val to = file ?: return; val text = app.store.data.write()
+        val to = file ?: return; if (app.held) return; val text = app.store.data.write()
         val failed = withContext(Dispatchers.IO) { runCatching {
             app.contentResolver.openOutputStream(to, "wt")!!.use { it.write(text.toByteArray()) }
             check(text(to) == text) { "The file is not what was written." }
@@ -45,7 +45,7 @@ class Backup(private val app: KlarApp, private val scope: CoroutineScope) {
         val both = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION; val old = file
         runCatching { app.contentResolver.takePersistableUriPermission(to, both) }
         if (old != null && old != to) runCatching { app.contentResolver.releasePersistableUriPermission(old, both) }
-        file = to; kept.edit().putString("file", to.toString()).apply(); soon(0)
+        file = to; app.hold(false); kept.edit().putString("file", to.toString()).apply(); soon(0)
     }
     /** What is in the file, or null if it isn't a backup of this app. */
     suspend fun look(from: Uri): Data? = withContext(Dispatchers.IO) { runCatching { read(text(from)) }.getOrNull() }

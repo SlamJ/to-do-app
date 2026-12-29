@@ -27,7 +27,13 @@ private fun Note(s: String, wrong: Boolean = false) = Text(s, color = if (wrong)
 fun SettingsScreen(app: KlarApp, back: () -> Unit) {
     val store = app.store; val d = store.data; val b = app.backup; val scope = rememberCoroutineScope(); val gap = Arrangement.spacedBy(8.dp)
     var picking by remember { mutableIntStateOf(-1) }; var found by remember { mutableStateOf<Data?>(null) }; var bad by remember { mutableStateOf(false) }
-    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(b::use) }
+    var offered by remember { mutableStateOf<Uri?>(null) }
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) scope.launch {
+        // A backup with tasks, chosen while there are none: offer to restore it instead of writing over it.
+        val there = if (d.tasks.isEmpty()) b.look(uri) else null
+        // It is only used once you restore it, so it is never written over.
+        if (there != null && there.tasks.isNotEmpty()) { offered = uri; found = there } else b.use(uri)
+    } }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) scope.launch { found = b.look(uri); bad = found == null } }
     SubPage("Settings", back) {
         Heading("Reminders")
@@ -94,8 +100,8 @@ fun SettingsScreen(app: KlarApp, back: () -> Unit) {
         }
     }
     if (picking >= 0) TimeDialog(if (picking == 3) d.wind else d.starts[picking], { picking = -1 }) { new -> store.change { if (picking == 3) copy(wind = new) else copy(starts = starts.mapIndexed { i, s -> if (i == picking) new else s }) }; picking = -1 }
-    found?.let { f -> AlertDialog({ found = null }, title = { Text("Restore this backup?") }, text = { Text("It has ${f.tasks.count { it.open }} open tasks. They replace everything that is in the app now, which has ${d.tasks.count { it.open }}.") },
-        confirmButton = { TextButton({ store.restore(f.tidy(today())); found = null }) { Text("Replace") } }, dismissButton = { TextButton({ found = null }) { Text("Cancel") } }) }
+    found?.let { f -> AlertDialog({ found = null; offered = null }, title = { Text("Restore this backup?") }, text = { Text("It has ${f.tasks.count { it.open }} open tasks. They replace everything that is in the app now, which has ${d.tasks.count { it.open }}.") },
+        confirmButton = { TextButton({ store.restore(f.tidy(today())); offered?.let(b::use); found = null; offered = null }) { Text("Replace") } }, dismissButton = { TextButton({ found = null; offered = null }) { Text("Cancel") } }) }
 }
 
 /** Shows what is new and asks, before anything is downloaded. */
